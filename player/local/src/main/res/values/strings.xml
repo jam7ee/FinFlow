@@ -27,4 +27,11 @@
     <string name="player_controls_skip_preview">Skip preview</string>
     <string name="player_controls_skip_commercial">Skip commercial</string>
     <string name="player_controls_skip_unknown">Skip</string>
+    <string name="subtitle_offset">Subtitle offset</string>
+    <string name="subtitle_offset_value">Subtitle offset: %1$s</string>
+    <string name="subtitle_offset_drag_hint">Swipe left or right anywhere to adjust</string>
+    <string name="subtitle_offset_reset">Reset</string>
+    <string name="subtitle_offset_done">Done</string>
+    <string name="subtitle_offset_restored">Subtitle offset %1$s applied</string>
+    <string name="subtitle_dropped_during_transcode">Image subtitles are unavailable while transcoding</string>
 </resources>

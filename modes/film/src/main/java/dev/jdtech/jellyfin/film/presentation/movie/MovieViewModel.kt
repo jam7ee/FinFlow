@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.jdtech.jellyfin.film.domain.VideoMetadataParser
 import dev.jdtech.jellyfin.models.FindroidItemPerson
 import dev.jdtech.jellyfin.models.FindroidMovie
+import dev.jdtech.jellyfin.models.TrackSelectionHelper
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import java.util.UUID
@@ -35,11 +36,31 @@ constructor(
         viewModelScope.launch {
             try {
                 val movie = repository.getMovie(movieId)
-                val videoMetadata = videoMetadataParser.parse(movie.sources.first())
+                val primarySource = TrackSelectionHelper.primarySource(movie.sources)
+                val videoMetadata = primarySource?.let { videoMetadataParser.parse(it) }
                 val actors = getActors(movie)
                 val director = getDirector(movie)
                 val writers = getWriters(movie)
                 val displayExtraInfo = appPreferences.getValue(appPreferences.displayExtraInfo)
+                val audioStreams = TrackSelectionHelper.audioStreams(primarySource)
+                val subtitleStreams = TrackSelectionHelper.subtitleStreams(primarySource)
+                val itemScopeKey = TrackSelectionHelper.movieScopeKey(movieId)
+                val selectedAudio =
+                    TrackSelectionHelper.resolveInitialAudioIndex(
+                        source = primarySource,
+                        streams = audioStreams,
+                        itemScopeKey = itemScopeKey,
+                        seasonScopeKey = null,
+                        appPreferences = appPreferences,
+                    )
+                val selectedSubtitle =
+                    TrackSelectionHelper.resolveInitialSubtitleIndex(
+                        source = primarySource,
+                        streams = subtitleStreams,
+                        itemScopeKey = itemScopeKey,
+                        seasonScopeKey = null,
+                        appPreferences = appPreferences,
+                    )
                 _state.emit(
                     _state.value.copy(
                         movie = movie,
@@ -48,6 +69,10 @@ constructor(
                         director = director,
                         writers = writers,
                         displayExtraInfo = displayExtraInfo,
+                        audioStreams = audioStreams,
+                        subtitleStreams = subtitleStreams,
+                        selectedAudioStreamIndex = selectedAudio,
+                        selectedSubtitleStreamIndex = selectedSubtitle,
                     ),
                 )
             } catch (e: Exception) {
@@ -77,6 +102,33 @@ constructor(
         }
     }
 
+    fun refreshTrackSelections() {
+        val movie = _state.value.movie ?: return
+        val primarySource = TrackSelectionHelper.primarySource(movie.sources)
+        val itemScopeKey = TrackSelectionHelper.movieScopeKey(movie.id)
+        val selectedAudio =
+            TrackSelectionHelper.resolveInitialAudioIndex(
+                source = primarySource,
+                streams = _state.value.audioStreams,
+                itemScopeKey = itemScopeKey,
+                seasonScopeKey = null,
+                appPreferences = appPreferences,
+            )
+        val selectedSubtitle =
+            TrackSelectionHelper.resolveInitialSubtitleIndex(
+                source = primarySource,
+                streams = _state.value.subtitleStreams,
+                itemScopeKey = itemScopeKey,
+                seasonScopeKey = null,
+                appPreferences = appPreferences,
+            )
+        _state.value =
+            _state.value.copy(
+                selectedAudioStreamIndex = selectedAudio,
+                selectedSubtitleStreamIndex = selectedSubtitle,
+            )
+    }
+
     fun onAction(action: MovieAction) {
         when (action) {
             is MovieAction.MarkAsPlayed -> {
@@ -102,6 +154,28 @@ constructor(
                     repository.unmarkAsFavorite(movieId)
                     loadMovie(movieId)
                 }
+            }
+            is MovieAction.SelectAudioTrack -> {
+                val itemScopeKey = TrackSelectionHelper.movieScopeKey(movieId)
+                TrackSelectionHelper.rememberAudioSelection(
+                    streamIndex = action.streamIndex,
+                    streams = _state.value.audioStreams,
+                    itemScopeKey = itemScopeKey,
+                    seasonScopeKey = null,
+                    appPreferences = appPreferences,
+                )
+                _state.value = _state.value.copy(selectedAudioStreamIndex = action.streamIndex)
+            }
+            is MovieAction.SelectSubtitleTrack -> {
+                val itemScopeKey = TrackSelectionHelper.movieScopeKey(movieId)
+                TrackSelectionHelper.rememberSubtitleSelection(
+                    streamIndex = action.streamIndex,
+                    streams = _state.value.subtitleStreams,
+                    itemScopeKey = itemScopeKey,
+                    seasonScopeKey = null,
+                    appPreferences = appPreferences,
+                )
+                _state.value = _state.value.copy(selectedSubtitleStreamIndex = action.streamIndex)
             }
             else -> Unit
         }

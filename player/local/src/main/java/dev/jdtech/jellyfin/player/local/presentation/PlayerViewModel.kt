@@ -1,9 +1,12 @@
 package dev.jdtech.jellyfin.player.local.presentation
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Looper
 import android.widget.Toast
+import androidx.annotation.OptIn
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,12 +18,19 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.jdtech.jellyfin.models.FindroidSegment
 import dev.jdtech.jellyfin.models.FindroidSegmentType
+import dev.jdtech.jellyfin.models.TrackSelectionHelper
 import dev.jdtech.jellyfin.network.NetworkTier
 import dev.jdtech.jellyfin.network.ServerConnectionManager
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerAudioStream
@@ -29,11 +39,13 @@ import dev.jdtech.jellyfin.player.core.domain.models.PlayerItem
 import dev.jdtech.jellyfin.player.core.domain.models.Trickplay
 import dev.jdtech.jellyfin.player.local.R
 import dev.jdtech.jellyfin.player.local.domain.PlaylistManager
+import dev.jdtech.jellyfin.player.local.exoplayer.SubtitleOffsetTextRenderer
 import dev.jdtech.jellyfin.player.local.mpv.MPVPlayer
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.settings.domain.Constants
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlin.math.ceil
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -92,6 +104,7 @@ constructor(
         val sourceBitrate: Int? = null,
         val isTranscoding: Boolean = false,
         val isLocal: Boolean = false,
+        val subtitleOffsetMs: Long = 0L,
     )
 
     private var items: MutableList<PlayerItem> = mutableListOf()
@@ -118,6 +131,13 @@ constructor(
     private var hasInitializedStream: Boolean = false
     private var reloadJob: Job? = null
     private var connectionObserverJob: Job? = null
+
+    private val subtitleOffsetUs = AtomicLong(0L)
+    private var committedSubtitleOffsetMs: Long = 0L
+    private var appliedInitialAudioForItemId: UUID? = null
+    private var appliedInitialSubForItemId: UUID? = null
+    private var currentSelectedSubtitleStreamIndex: Int? = null
+    private var droppedSubtitleNotifiedForItemId: UUID? = null
 
     var isInPictureInPictureMode: Boolean = false
 
@@ -156,13 +176,36 @@ constructor(
             when (playerBackend) {
                 "exoplayer" -> {
                     val renderersFactory =
-                        DefaultRenderersFactory(application)
+                        @OptIn(UnstableApi::class)
+                        object : DefaultRenderersFactory(application) {
+                                override fun buildTextRenderers(
+                                    context: Context,
+                                    output: TextOutput,
+                                    outputLooper: Looper,
+                                    extensionRendererMode: Int,
+                                    out: ArrayList<Renderer>,
+                                ) {
+                                    out.add(
+                                        SubtitleOffsetTextRenderer(
+                                            TextRenderer(output, outputLooper),
+                                        ) {
+                                            subtitleOffsetUs.get()
+                                        },
+                                    )
+                                }
+                            }
                             .setExtensionRendererMode(
                                 DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
                             )
+                    @OptIn(UnstableApi::class)
+                    val loadControl =
+                        DefaultLoadControl.Builder()
+                            .setPrioritizeTimeOverSizeThresholds(true)
+                            .build()
                     ExoPlayer.Builder(application, renderersFactory)
                         .setAudioAttributes(audioAttributes, true)
                         .setTrackSelector(trackSelector)
+                        .setLoadControl(loadControl)
                         .setSeekBackIncrementMs(
                             appPreferences.getValue(appPreferences.playerSeekBackInc),
                         )
@@ -210,10 +253,32 @@ constructor(
         return items.firstOrNull { it.itemId.toString() == currentId }
     }
 
-    fun initializePlayer(itemId: UUID, itemKind: String, startFromBeginning: Boolean) {
+    fun initializePlayer(
+        itemId: UUID,
+        itemKind: String,
+        startFromBeginning: Boolean,
+        audioStreamIndex: Int? = null,
+        subtitleStreamIndex: Int? = null,
+    ) {
         player.addListener(this)
         userOverrodeBitrate = false
         hasInitializedStream = false
+        appliedInitialAudioForItemId = null
+        appliedInitialSubForItemId = null
+        droppedSubtitleNotifiedForItemId = null
+        currentSelectedSubtitleStreamIndex = subtitleStreamIndex
+
+        player.trackSelectionParameters =
+            player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setTrackTypeDisabled(
+                    C.TRACK_TYPE_TEXT,
+                    subtitleStreamIndex == AppPreferences.SUBTITLE_OFF,
+                )
+                .build()
 
         viewModelScope.launch {
             val initialTier = connectionManager.getCurrentNetworkTier()
@@ -229,6 +294,8 @@ constructor(
                         itemKind = BaseItemKind.fromName(itemKind),
                         mediaSourceIndex = null,
                         startFromBeginning = startFromBeginning,
+                        audioStreamIndex = audioStreamIndex,
+                        subtitleStreamIndex = subtitleStreamIndex,
                     )
                 } catch (e: Exception) {
                     Timber.e(e)
@@ -307,13 +374,23 @@ constructor(
     private fun PlayerItem.toMediaItem(): MediaItem {
         val streamUrl = mediaSourceUri
         val mediaSubtitles = externalSubtitles.map { externalSubtitle ->
-            MediaItem.SubtitleConfiguration.Builder(externalSubtitle.uri)
-                .setLabel(
-                    externalSubtitle.title.ifBlank { application.getString(R.string.external) },
-                )
-                .setMimeType(externalSubtitle.mimeType)
-                .setLanguage(externalSubtitle.language)
-                .build()
+            val subtitleBuilder =
+                MediaItem.SubtitleConfiguration.Builder(externalSubtitle.uri)
+                    .setLabel(
+                        externalSubtitle.title.ifBlank { application.getString(R.string.external) },
+                    )
+                    .setMimeType(externalSubtitle.mimeType)
+                    .setLanguage(externalSubtitle.language)
+            if (externalSubtitle.streamIndex != null) {
+                subtitleBuilder.setId("ext_${externalSubtitle.streamIndex}")
+            }
+            if (
+                selectedSubtitleStreamIndex != null &&
+                    selectedSubtitleStreamIndex == externalSubtitle.streamIndex
+            ) {
+                subtitleBuilder.setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            }
+            subtitleBuilder.build()
         }
 
         Timber.d("Stream url: $streamUrl")
@@ -467,6 +544,39 @@ constructor(
                             )
                         }
 
+                        if (appliedInitialAudioForItemId != item.itemId) {
+                            appliedInitialAudioForItemId = null
+                        }
+                        if (appliedInitialSubForItemId != item.itemId) {
+                            appliedInitialSubForItemId = null
+                            currentSelectedSubtitleStreamIndex = item.selectedSubtitleStreamIndex
+                        }
+
+                        val savedOffsetMs = appPreferences.getSubtitleOffsetMs(item.subtitleOffsetKey)
+                        committedSubtitleOffsetMs = savedOffsetMs
+                        applySubtitleOffsetInternal(
+                            offsetMs = savedOffsetMs,
+                            persist = false,
+                            forceExoRefresh = false,
+                        )
+                        if (savedOffsetMs != 0L) {
+                            eventsChannel.trySend(PlayerEvents.SubtitleOffsetRestored(savedOffsetMs))
+                        }
+
+                        val targetSub = item.selectedSubtitleStreamIndex
+                        if (
+                            item.isTranscoding &&
+                                targetSub != null &&
+                                targetSub != AppPreferences.SUBTITLE_OFF &&
+                                item.externalSubtitles.none { it.streamIndex == targetSub } &&
+                                droppedSubtitleNotifiedForItemId != item.itemId
+                        ) {
+                            droppedSubtitleNotifiedForItemId = item.itemId
+                            eventsChannel.trySend(
+                                PlayerEvents.ShowMessage(R.string.subtitle_dropped_during_transcode),
+                            )
+                        }
+
                         repository.postPlaybackStart(
                             item.itemId,
                             mediaSourceId = item.mediaSourceId,
@@ -574,7 +684,153 @@ constructor(
         releasePlayer()
     }
 
+    override fun onTracksChanged(tracks: Tracks) {
+        val currentItem = currentPlayerItem() ?: return
+        if (tracks.groups.isEmpty()) return
+
+        var paramsBuilder = player.trackSelectionParameters.buildUpon()
+        var paramsChanged = false
+        var shouldRefreshExoSubtitle = false
+
+        if (appliedInitialAudioForItemId != currentItem.itemId) {
+            val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
+            if (
+                !currentItem.isTranscoding &&
+                    currentItem.selectedAudioStreamIndex != null &&
+                    audioGroups.isNotEmpty()
+            ) {
+                val ordinal =
+                    currentItem.embeddedAudioStreamIndices.indexOf(
+                        currentItem.selectedAudioStreamIndex,
+                    )
+                val targetGroup = audioGroups.getOrNull(ordinal)
+                if (targetGroup != null) {
+                    if (!targetGroup.isSelected) {
+                        paramsBuilder =
+                            paramsBuilder
+                                .setOverrideForType(
+                                    TrackSelectionOverride(targetGroup.mediaTrackGroup, 0),
+                                )
+                                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                        paramsChanged = true
+                    }
+                    appliedInitialAudioForItemId = currentItem.itemId
+                }
+            } else if (audioGroups.isNotEmpty() || currentItem.isTranscoding) {
+                appliedInitialAudioForItemId = currentItem.itemId
+            }
+        }
+
+        if (appliedInitialSubForItemId != currentItem.itemId) {
+            val targetSub = currentSelectedSubtitleStreamIndex ?: currentItem.selectedSubtitleStreamIndex
+            val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+            if (targetSub == null) {
+                appliedInitialSubForItemId = currentItem.itemId
+            } else if (targetSub == AppPreferences.SUBTITLE_OFF) {
+                if (!player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+                    paramsBuilder =
+                        paramsBuilder
+                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    paramsChanged = true
+                }
+                appliedInitialSubForItemId = currentItem.itemId
+            } else {
+                val targetGroup = findTextTrackGroup(currentItem, textGroups, targetSub)
+                if (targetGroup != null) {
+                    if (!targetGroup.isSelected) {
+                        paramsBuilder =
+                            paramsBuilder
+                                .setOverrideForType(
+                                    TrackSelectionOverride(targetGroup.mediaTrackGroup, 0),
+                                )
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        paramsChanged = true
+                        if (
+                            player !is MPVPlayer &&
+                                (currentItem.isTranscoding ||
+                                    targetGroup.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") ==
+                                        true)
+                        ) {
+                            shouldRefreshExoSubtitle = true
+                        }
+                    }
+                    appliedInitialSubForItemId = currentItem.itemId
+                } else if (player !is MPVPlayer && textGroups.isNotEmpty()) {
+                    appliedInitialSubForItemId = currentItem.itemId
+                }
+            }
+        }
+
+        if (paramsChanged) {
+            player.trackSelectionParameters = paramsBuilder.build()
+            if (shouldRefreshExoSubtitle) {
+                val pos = player.currentPosition
+                if (pos != C.TIME_UNSET && pos >= 0L && player.playbackState == Player.STATE_READY) {
+                    player.seekTo(pos)
+                }
+            }
+        }
+    }
+
+    private fun findTextTrackGroup(
+        item: PlayerItem,
+        textGroups: List<Tracks.Group>,
+        streamIndex: Int,
+    ): Tracks.Group? {
+        textGroups
+            .firstOrNull { it.mediaTrackGroup.getFormat(0).id == "ext_$streamIndex" }
+            ?.let {
+                return it
+            }
+
+        val extIndex = item.externalSubtitles.indexOfFirst { it.streamIndex == streamIndex }
+        if (player is MPVPlayer) {
+            if (extIndex >= 0) {
+                val extSub = item.externalSubtitles[extIndex]
+                textGroups
+                    .firstOrNull { group ->
+                        val fmt = group.mediaTrackGroup.getFormat(0)
+                        fmt.label == extSub.title &&
+                            (extSub.language.isBlank() || fmt.language == extSub.language)
+                    }
+                    ?.let {
+                        return it
+                    }
+                val expectedPos =
+                    (if (item.isTranscoding) 0 else item.embeddedSubtitleStreamIndices.size) +
+                        extIndex
+                textGroups.getOrNull(expectedPos)?.let {
+                    return it
+                }
+            }
+            if (!item.isTranscoding) {
+                val embeddedOrdinal = item.embeddedSubtitleStreamIndices.indexOf(streamIndex)
+                if (embeddedOrdinal >= 0) {
+                    return textGroups.getOrNull(embeddedOrdinal)
+                }
+            }
+            return null
+        }
+
+        if (!item.isTranscoding) {
+            val embeddedOrdinal = item.embeddedSubtitleStreamIndices.indexOf(streamIndex)
+            if (embeddedOrdinal >= 0) {
+                val embeddedGroups =
+                    textGroups.filter {
+                        it.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") != true
+                    }
+                return embeddedGroups.getOrNull(embeddedOrdinal)
+            }
+        }
+        return null
+    }
+
     fun switchToTrack(trackType: @C.TrackType Int, index: Int) {
+        val currentItem = currentPlayerItem()
+        val supportedGroups =
+            player.currentTracks.groups.filter { it.type == trackType && it.isSupported }
+
         // Index -1 equals disable track
         if (index == -1) {
             player.trackSelectionParameters =
@@ -583,20 +839,186 @@ constructor(
                     .clearOverridesOfType(trackType)
                     .setTrackTypeDisabled(trackType, true)
                     .build()
+            if (trackType == C.TRACK_TYPE_TEXT) {
+                currentSelectedSubtitleStreamIndex = AppPreferences.SUBTITLE_OFF
+                if (currentItem != null) {
+                    persistTrackSelection(currentItem, trackType, AppPreferences.SUBTITLE_OFF)
+                }
+            }
         } else {
+            val selectedGroup = supportedGroups.getOrNull(index) ?: return
             player.trackSelectionParameters =
                 player.trackSelectionParameters
                     .buildUpon()
-                    .setOverrideForType(
-                        TrackSelectionOverride(
-                            player.currentTracks.groups
-                                .filter { it.type == trackType && it.isSupported }[index]
-                                .mediaTrackGroup,
-                            0,
-                        ),
-                    )
+                    .setOverrideForType(TrackSelectionOverride(selectedGroup.mediaTrackGroup, 0))
                     .setTrackTypeDisabled(trackType, false)
                     .build()
+
+            if (trackType == C.TRACK_TYPE_TEXT) {
+                val resolvedIndex =
+                    if (currentItem != null) {
+                        resolveStreamIndexForGroup(currentItem, trackType, supportedGroups, index)
+                    } else {
+                        null
+                    }
+                currentSelectedSubtitleStreamIndex = resolvedIndex
+                if (currentItem != null && resolvedIndex != null) {
+                    persistTrackSelection(currentItem, trackType, resolvedIndex)
+                }
+
+                // Force ExoPlayer to pull lazy-loaded external subtitles and refresh cues immediately
+                val isExternalOrTranscode =
+                    currentItem?.isTranscoding == true ||
+                        selectedGroup.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") == true
+                if (player !is MPVPlayer && isExternalOrTranscode) {
+                    val pos = player.currentPosition
+                    if (pos != C.TIME_UNSET && pos >= 0L) {
+                        player.seekTo(pos)
+                    }
+                }
+            } else if (trackType == C.TRACK_TYPE_AUDIO && currentItem != null) {
+                val resolvedIndex =
+                    resolveStreamIndexForGroup(currentItem, trackType, supportedGroups, index)
+                if (resolvedIndex != null) {
+                    persistTrackSelection(currentItem, trackType, resolvedIndex)
+                }
+            }
+        }
+    }
+
+    private fun resolveStreamIndexForGroup(
+        item: PlayerItem,
+        trackType: @C.TrackType Int,
+        supportedGroups: List<Tracks.Group>,
+        index: Int,
+    ): Int? {
+        if (trackType == C.TRACK_TYPE_AUDIO) {
+            return item.embeddedAudioStreamIndices.getOrNull(index)
+        }
+        if (trackType != C.TRACK_TYPE_TEXT) return null
+
+        val group = supportedGroups.getOrNull(index) ?: return null
+        val format = group.mediaTrackGroup.getFormat(0)
+        format.id?.removePrefix("ext_")?.toIntOrNull()?.let {
+            return it
+        }
+
+        if (player is MPVPlayer) {
+            val embeddedCount =
+                if (item.isTranscoding) 0 else item.embeddedSubtitleStreamIndices.size
+            if (!item.isTranscoding && index < embeddedCount) {
+                return item.embeddedSubtitleStreamIndices.getOrNull(index)
+            }
+            val externalOffset = index - embeddedCount
+            item.externalSubtitles.getOrNull(externalOffset)?.streamIndex?.let {
+                return it
+            }
+            item.externalSubtitles
+                .firstOrNull { ext ->
+                    ext.streamIndex != null &&
+                        ext.title == format.label &&
+                        (ext.language.isBlank() || ext.language == format.language)
+                }
+                ?.streamIndex
+                ?.let {
+                    return it
+                }
+            return null
+        }
+
+        val embeddedGroups =
+            supportedGroups.filter { it.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") != true }
+        val embeddedIndex = embeddedGroups.indexOf(group)
+        return if (embeddedIndex >= 0) {
+            item.embeddedSubtitleStreamIndices.getOrNull(embeddedIndex)
+        } else {
+            null
+        }
+    }
+
+    private fun persistTrackSelection(
+        item: PlayerItem,
+        trackType: @C.TrackType Int,
+        streamIndex: Int,
+    ) {
+        val itemScopeKey =
+            if (item.seasonId != null) {
+                TrackSelectionHelper.episodeScopeKey(item.itemId)
+            } else {
+                TrackSelectionHelper.movieScopeKey(item.itemId)
+            }
+        val seasonScopeKey = item.seasonId?.let { TrackSelectionHelper.seasonScopeKey(it) }
+
+        when (trackType) {
+            C.TRACK_TYPE_AUDIO -> {
+                appPreferences.setRememberedAudioStreamIndex(itemScopeKey, streamIndex)
+                if (seasonScopeKey != null) {
+                    item.audioTrackSignatures[streamIndex]?.let { sig ->
+                        appPreferences.setRememberedAudioSignature(seasonScopeKey, sig)
+                    }
+                }
+            }
+            C.TRACK_TYPE_TEXT -> {
+                appPreferences.setRememberedSubtitleStreamIndex(itemScopeKey, streamIndex)
+                if (seasonScopeKey != null) {
+                    val sig =
+                        if (streamIndex == AppPreferences.SUBTITLE_OFF) {
+                            AppPreferences.TRACK_SIGNATURE_OFF
+                        } else {
+                            item.subtitleTrackSignatures[streamIndex]
+                        }
+                    if (sig != null) {
+                        appPreferences.setRememberedSubtitleSignature(seasonScopeKey, sig)
+                    }
+                }
+            }
+        }
+    }
+
+    fun previewSubtitleOffsetMs(offsetMs: Long) {
+        applySubtitleOffsetInternal(offsetMs = offsetMs, persist = false, forceExoRefresh = false)
+    }
+
+    fun commitSubtitleOffsetMs(offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(MIN_SUBTITLE_OFFSET_MS, MAX_SUBTITLE_OFFSET_MS)
+        val needsRefresh =
+            player !is MPVPlayer &&
+                (clamped > committedSubtitleOffsetMs ||
+                    !player.isPlaying ||
+                    clamped != committedSubtitleOffsetMs)
+        applySubtitleOffsetInternal(offsetMs = clamped, persist = true, forceExoRefresh = needsRefresh)
+        committedSubtitleOffsetMs = clamped
+    }
+
+    fun adjustSubtitleOffsetMs(deltaMs: Long) {
+        commitSubtitleOffsetMs(_uiState.value.subtitleOffsetMs + deltaMs)
+    }
+
+    fun resetSubtitleOffset() {
+        commitSubtitleOffsetMs(0L)
+    }
+
+    private fun applySubtitleOffsetInternal(
+        offsetMs: Long,
+        persist: Boolean,
+        forceExoRefresh: Boolean,
+    ) {
+        val clamped = offsetMs.coerceIn(MIN_SUBTITLE_OFFSET_MS, MAX_SUBTITLE_OFFSET_MS)
+        subtitleOffsetUs.set(clamped * 1000L)
+        if (player is MPVPlayer) {
+            player.setSubtitleDelayMs(clamped)
+        }
+        _uiState.update { it.copy(subtitleOffsetMs = clamped) }
+        if (persist) {
+            currentPlayerItem()?.let { item ->
+                appPreferences.setSubtitleOffsetMs(item.subtitleOffsetKey, clamped)
+            }
+        }
+        if (forceExoRefresh && player !is MPVPlayer) {
+            val pos = player.currentPosition
+            if (pos != C.TIME_UNSET && pos >= 0L && player.playbackState == Player.STATE_READY) {
+                player.seekTo(pos)
+            }
         }
     }
 
@@ -622,6 +1044,9 @@ constructor(
     }
 
     fun selectTranscodeAudioStream(audioStreamIndex: Int) {
+        currentPlayerItem()?.let { item ->
+            persistTrackSelection(item, C.TRACK_TYPE_AUDIO, audioStreamIndex)
+        }
         reloadCurrentStream(newMaxBitrate = selectedBitrate, newAudioStreamIndex = audioStreamIndex)
     }
 
@@ -660,6 +1085,8 @@ constructor(
                 }
             }
 
+            val preservedSubtitleIndex =
+                currentSelectedSubtitleStreamIndex ?: currentItem.selectedSubtitleStreamIndex
             val reloadedItem =
                 try {
                     playlistManager.reloadCurrentItem(
@@ -667,6 +1094,7 @@ constructor(
                         mediaSourceId = currentItem.mediaSourceId,
                         playbackPosition = savedPosition,
                         audioStreamIndex = newAudioStreamIndex,
+                        subtitleStreamIndex = preservedSubtitleIndex,
                     )
                 } catch (e: Exception) {
                     Timber.e(e)
@@ -684,6 +1112,9 @@ constructor(
                     isLocal = reloadedItem.isLocal,
                 )
             }
+
+            appliedInitialAudioForItemId = null
+            appliedInitialSubForItemId = null
 
             player.setMediaItems(mutableListOf(reloadedItem.toMediaItem()), 0, savedPosition)
             player.prepare()
@@ -885,10 +1316,19 @@ constructor(
             viewModelScope.launch { connectionManager.evaluateAndApply(force = false) }
         }
     }
+    companion object {
+        const val MIN_SUBTITLE_OFFSET_MS = -60_000L
+        const val MAX_SUBTITLE_OFFSET_MS = 60_000L
+        const val SUBTITLE_OFFSET_STEP_MS = 100L
+    }
 }
 
 sealed interface PlayerEvents {
     data object NavigateBack : PlayerEvents
 
     data class IsPlayingChanged(val isPlaying: Boolean) : PlayerEvents
+
+    data class SubtitleOffsetRestored(val offsetMs: Long) : PlayerEvents
+
+    data class ShowMessage(val messageResId: Int) : PlayerEvents
 }

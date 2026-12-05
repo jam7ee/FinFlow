@@ -1,10 +1,12 @@
 package dev.jdtech.jellyfin
 
+import android.annotation.SuppressLint
 import android.app.AppOpsManager
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
@@ -15,8 +17,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Rational
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
@@ -24,6 +29,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.Space
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.viewModels
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
@@ -35,6 +41,7 @@ import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import dagger.hilt.android.AndroidEntryPoint
 import dev.jdtech.jellyfin.databinding.ActivityPlayerBinding
+import dev.jdtech.jellyfin.player.local.R as PlayerR
 import dev.jdtech.jellyfin.player.local.presentation.PlayerEvents
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
 import dev.jdtech.jellyfin.presentation.player.BitrateSelectionDialogFragment
@@ -43,8 +50,11 @@ import dev.jdtech.jellyfin.presentation.player.TrackSelectionDialogFragment
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.utils.PlayerGestureHelper
 import dev.jdtech.jellyfin.utils.PreviewScrubListener
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -87,13 +97,24 @@ class PlayerActivity : BasePlayerActivity() {
             skipButtonTimeoutExpired = true
         }
     }
+    private val subtitleOffsetTimeout = Runnable { exitSubtitleOffsetMode() }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val itemId = UUID.fromString(intent.extras!!.getString("itemId"))
-        val itemKind = intent.extras!!.getString("itemKind")
-        val startFromBeginning = intent.extras!!.getBoolean("startFromBeginning")
+        val extras = intent.extras!!
+        val itemId = UUID.fromString(extras.getString("itemId"))
+        val itemKind = extras.getString("itemKind")
+        val startFromBeginning = extras.getBoolean("startFromBeginning")
+        val audioStreamIndex =
+            if (extras.containsKey("audioStreamIndex")) extras.getInt("audioStreamIndex") else null
+        val subtitleStreamIndex =
+            if (extras.containsKey("subtitleStreamIndex")) {
+                extras.getInt("subtitleStreamIndex")
+            } else {
+                null
+            }
 
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -204,6 +225,17 @@ class PlayerActivity : BasePlayerActivity() {
                             bitrateButton.isVisible = !isLocal
                             bitrateSpace.isVisible = !isLocal
 
+                            // Subtitle offset indicator & overlay text
+                            subtitleButton.imageTintList =
+                                ColorStateList.valueOf(
+                                    if (subtitleOffsetMs != 0L) 0xFF64B5F6.toInt() else Color.WHITE,
+                                )
+                            binding.subtitleOffsetValue.text =
+                                getString(
+                                    PlayerR.string.subtitle_offset_value,
+                                    formatSubtitleOffset(subtitleOffsetMs),
+                                )
+
                             // File Loaded
                             if (fileLoaded) {
                                 audioButton.isEnabled = true
@@ -241,6 +273,25 @@ class PlayerActivity : BasePlayerActivity() {
                                         setPictureInPictureParams(pipParams(event.isPlaying))
                                     } catch (_: IllegalArgumentException) {}
                                 }
+                            }
+                            is PlayerEvents.SubtitleOffsetRestored -> {
+                                Toast.makeText(
+                                        this@PlayerActivity,
+                                        getString(
+                                            PlayerR.string.subtitle_offset_restored,
+                                            formatSubtitleOffset(event.offsetMs),
+                                        ),
+                                        Toast.LENGTH_SHORT,
+                                    )
+                                    .show()
+                            }
+                            is PlayerEvents.ShowMessage -> {
+                                Toast.makeText(
+                                        this@PlayerActivity,
+                                        getString(event.messageResId),
+                                        Toast.LENGTH_SHORT,
+                                    )
+                                    .show()
                             }
                         }
                     }
@@ -300,6 +351,7 @@ class PlayerActivity : BasePlayerActivity() {
         val lockedLayout = findViewById<FrameLayout>(R.id.locked_player_view)
 
         lockButton.setOnClickListener {
+            exitSubtitleOffsetMode()
             exoPlayerControlView.visibility = View.GONE
             lockedLayout.visibility = View.VISIBLE
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
@@ -317,6 +369,18 @@ class PlayerActivity : BasePlayerActivity() {
             TrackSelectionDialogFragment(C.TRACK_TYPE_TEXT, viewModel)
                 .show(supportFragmentManager, "trackselectiondialog")
         }
+
+        subtitleButton.setOnLongClickListener { view ->
+            if (!isControlsLocked && viewModel.uiState.value.fileLoaded) {
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                enterSubtitleOffsetMode()
+                true
+            } else {
+                false
+            }
+        }
+
+        setupSubtitleOffsetControls()
 
         speedButton.setOnClickListener {
             SpeedSelectionDialogFragment(viewModel)
@@ -345,6 +409,8 @@ class PlayerActivity : BasePlayerActivity() {
             itemId = itemId,
             itemKind = itemKind ?: "",
             startFromBeginning = startFromBeginning,
+            audioStreamIndex = audioStreamIndex,
+            subtitleStreamIndex = subtitleStreamIndex,
         )
         hideSystemUI()
     }
@@ -353,14 +419,26 @@ class PlayerActivity : BasePlayerActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
 
-        val itemId = UUID.fromString(intent.extras!!.getString("itemId"))
-        val itemKind = intent.extras!!.getString("itemKind")
-        val startFromBeginning = intent.extras!!.getBoolean("startFromBeginning")
+        val extras = intent.extras!!
+        val itemId = UUID.fromString(extras.getString("itemId"))
+        val itemKind = extras.getString("itemKind")
+        val startFromBeginning = extras.getBoolean("startFromBeginning")
+        val audioStreamIndex =
+            if (extras.containsKey("audioStreamIndex")) extras.getInt("audioStreamIndex") else null
+        val subtitleStreamIndex =
+            if (extras.containsKey("subtitleStreamIndex")) {
+                extras.getInt("subtitleStreamIndex")
+            } else {
+                null
+            }
 
+        exitSubtitleOffsetMode()
         viewModel.initializePlayer(
             itemId = itemId,
             itemKind = itemKind ?: "",
             startFromBeginning = startFromBeginning,
+            audioStreamIndex = audioStreamIndex,
+            subtitleStreamIndex = subtitleStreamIndex,
         )
     }
 
@@ -377,6 +455,7 @@ class PlayerActivity : BasePlayerActivity() {
     }
 
     private fun finishPlayback() {
+        exitSubtitleOffsetMode()
         try {
             viewModel.player.clearVideoSurfaceView(
                 binding.playerView.videoSurfaceView as SurfaceView,
@@ -385,7 +464,143 @@ class PlayerActivity : BasePlayerActivity() {
             Timber.e(e)
         }
         handler.removeCallbacks(skipButtonTimeout)
+        handler.removeCallbacks(subtitleOffsetTimeout)
         finish()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(subtitleOffsetTimeout)
+        super.onDestroy()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupSubtitleOffsetControls() {
+        binding.subtitleOffsetMinus.setOnClickListener {
+            viewModel.adjustSubtitleOffsetMs(-PlayerViewModel.SUBTITLE_OFFSET_STEP_MS)
+            scheduleSubtitleOffsetTimeout()
+        }
+        binding.subtitleOffsetPlus.setOnClickListener {
+            viewModel.adjustSubtitleOffsetMs(PlayerViewModel.SUBTITLE_OFFSET_STEP_MS)
+            scheduleSubtitleOffsetTimeout()
+        }
+        binding.subtitleOffsetReset.setOnClickListener {
+            viewModel.resetSubtitleOffset()
+            scheduleSubtitleOffsetTimeout()
+        }
+        binding.subtitleOffsetDone.setOnClickListener { exitSubtitleOffsetMode() }
+
+        val density = resources.displayMetrics.density
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        val pxPerStep = 18f * density
+        val zeroSnapThresholdPx = 12f * density
+
+        var downX = 0f
+        var startOffsetMs = 0L
+        var lastSteppedOffsetMs = 0L
+        var isDragging = false
+        var isSnappedToZero = false
+        var zeroSnapAnchorX = 0f
+
+        binding.subtitleOffsetScrim.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    handler.removeCallbacks(subtitleOffsetTimeout)
+                    downX = event.x
+                    startOffsetMs = viewModel.uiState.value.subtitleOffsetMs
+                    lastSteppedOffsetMs = startOffsetMs
+                    isDragging = false
+                    isSnappedToZero = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    if (!isDragging && abs(dx) > touchSlop) {
+                        isDragging = true
+                        downX = event.x
+                        startOffsetMs = viewModel.uiState.value.subtitleOffsetMs
+                        lastSteppedOffsetMs = startOffsetMs
+                    }
+                    if (isDragging) {
+                        val candidateOffsetMs =
+                            if (isSnappedToZero) {
+                                if (abs(event.x - zeroSnapAnchorX) < zeroSnapThresholdPx) {
+                                    0L
+                                } else {
+                                    isSnappedToZero = false
+                                    downX = event.x
+                                    startOffsetMs = 0L
+                                    0L
+                                }
+                            } else {
+                                val steps = ((event.x - downX) / pxPerStep).roundToLong()
+                                val stepped =
+                                    (startOffsetMs +
+                                            steps * PlayerViewModel.SUBTITLE_OFFSET_STEP_MS)
+                                        .coerceIn(
+                                            PlayerViewModel.MIN_SUBTITLE_OFFSET_MS,
+                                            PlayerViewModel.MAX_SUBTITLE_OFFSET_MS,
+                                        )
+                                if (lastSteppedOffsetMs != 0L && stepped == 0L) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    isSnappedToZero = true
+                                    zeroSnapAnchorX = event.x
+                                }
+                                stepped
+                            }
+
+                        if (candidateOffsetMs != lastSteppedOffsetMs) {
+                            lastSteppedOffsetMs = candidateOffsetMs
+                            viewModel.previewSubtitleOffsetMs(candidateOffsetMs)
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    if (isDragging) {
+                        viewModel.commitSubtitleOffsetMs(lastSteppedOffsetMs)
+                        scheduleSubtitleOffsetTimeout()
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        exitSubtitleOffsetMode()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun enterSubtitleOffsetMode() {
+        binding.playerView.hideController()
+        binding.subtitleOffsetValue.text =
+            getString(
+                PlayerR.string.subtitle_offset_value,
+                formatSubtitleOffset(viewModel.uiState.value.subtitleOffsetMs),
+            )
+        binding.subtitleOffsetScrim.isVisible = true
+        binding.subtitleOffsetOverlay.isVisible = true
+        scheduleSubtitleOffsetTimeout()
+    }
+
+    private fun exitSubtitleOffsetMode() {
+        handler.removeCallbacks(subtitleOffsetTimeout)
+        if (::binding.isInitialized) {
+            binding.subtitleOffsetScrim.isVisible = false
+            binding.subtitleOffsetOverlay.isVisible = false
+        }
+    }
+
+    private fun scheduleSubtitleOffsetTimeout() {
+        handler.removeCallbacks(subtitleOffsetTimeout)
+        handler.postDelayed(subtitleOffsetTimeout, 4000L)
+    }
+
+    private fun formatSubtitleOffset(offsetMs: Long): String {
+        return if (offsetMs == 0L) {
+            "0.0s"
+        } else {
+            String.format(Locale.US, "%+.1fs", offsetMs / 1000.0)
+        }
     }
 
     private fun pipParams(
@@ -456,6 +671,7 @@ class PlayerActivity : BasePlayerActivity() {
         viewModel.isInPictureInPictureMode = isInPictureInPictureMode
         when (isInPictureInPictureMode) {
             true -> {
+                exitSubtitleOffsetMode()
                 binding.playerView.useController = false
                 skipSegmentButton.isVisible = false
 

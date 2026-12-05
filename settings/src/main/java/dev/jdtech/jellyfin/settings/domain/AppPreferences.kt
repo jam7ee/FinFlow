@@ -173,4 +173,97 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
         }
         editor.apply()
     }
+
+    fun getSubtitleOffsetMs(scopeKey: String): Long =
+        sharedPreferences.getLong("$PREF_SUBTITLE_OFFSET_PREFIX$scopeKey", 0L)
+
+    fun setSubtitleOffsetMs(scopeKey: String, offsetMs: Long) {
+        sharedPreferences.edit().apply {
+            val key = "$PREF_SUBTITLE_OFFSET_PREFIX$scopeKey"
+            if (offsetMs == 0L) {
+                remove(key)
+            } else {
+                putLong(key, offsetMs)
+            }
+            apply()
+        }
+    }
+
+    fun getRememberedAudioStreamIndex(scopeKey: String): Int? {
+        val key = "$PREF_AUDIO_INDEX_PREFIX$scopeKey"
+        return if (sharedPreferences.contains(key)) sharedPreferences.getInt(key, -1) else null
+    }
+
+    fun setRememberedAudioStreamIndex(scopeKey: String, index: Int?) {
+        sharedPreferences.edit().apply {
+            val key = "$PREF_AUDIO_INDEX_PREFIX$scopeKey"
+            if (index == null) {
+                remove(key)
+            } else {
+                putInt(key, index)
+            }
+            apply()
+        }
+    }
+
+    fun getRememberedSubtitleStreamIndex(scopeKey: String): Int? {
+        val key = "$PREF_SUBTITLE_INDEX_PREFIX$scopeKey"
+        return if (sharedPreferences.contains(key)) {
+            sharedPreferences.getInt(key, SUBTITLE_OFF)
+        } else {
+            null
+        }
+    }
+
+    fun setRememberedSubtitleStreamIndex(scopeKey: String, index: Int?) {
+        sharedPreferences.edit().apply {
+            val key = "$PREF_SUBTITLE_INDEX_PREFIX$scopeKey"
+            if (index == null) {
+                remove(key)
+            } else {
+                putInt(key, index)
+            }
+            apply()
+        }
+    }
+
+    fun getRememberedAudioSignature(scopeKey: String): String? =
+        sharedPreferences.getString("$PREF_AUDIO_SIG_PREFIX$scopeKey", null)
+
+    fun setRememberedAudioSignature(scopeKey: String, signature: String?) {
+        sharedPreferences.edit().apply {
+            val key = "$PREF_AUDIO_SIG_PREFIX$scopeKey"
+            if (signature == null) {
+                remove(key)
+            } else {
+                putString(key, signature)
+            }
+            apply()
+        }
+    }
+
+    fun getRememberedSubtitleSignature(scopeKey: String): String? =
+        sharedPreferences.getString("$PREF_SUBTITLE_SIG_PREFIX$scopeKey", null)
+
+    fun setRememberedSubtitleSignature(scopeKey: String, signature: String?) {
+        sharedPreferences.edit().apply {
+            val key = "$PREF_SUBTITLE_SIG_PREFIX$scopeKey"
+            if (signature == null) {
+                remove(key)
+            } else {
+                putString(key, signature)
+            }
+            apply()
+        }
+    }
+
+    companion object {
+        const val SUBTITLE_OFF = -1
+        const val TRACK_SIGNATURE_OFF = "OFF"
+        private const val PREF_SUBTITLE_OFFSET_PREFIX = "pref_sub_offset_"
+        private const val PREF_AUDIO_INDEX_PREFIX = "pref_track_audio_"
+        private const val PREF_SUBTITLE_INDEX_PREFIX = "pref_track_sub_"
+        private const val PREF_AUDIO_SIG_PREFIX = "pref_track_audio_sig_"
+        private const val PREF_SUBTITLE_SIG_PREFIX = "pref_track_sub_sig_"
+    }
 }

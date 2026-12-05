@@ -20,4 +20,8 @@ sealed interface EpisodeAction {
     data class NavigateToPerson(val personId: UUID) : EpisodeAction
 
     data class NavigateToSeason(val seasonId: UUID) : EpisodeAction
+
+    data class SelectAudioTrack(val streamIndex: Int) : EpisodeAction
+
+    data class SelectSubtitleTrack(val streamIndex: Int) : EpisodeAction
 }

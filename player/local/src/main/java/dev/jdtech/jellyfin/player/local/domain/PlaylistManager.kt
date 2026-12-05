@@ -9,12 +9,14 @@ import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidSource
 import dev.jdtech.jellyfin.models.FindroidSourceType
 import dev.jdtech.jellyfin.models.FindroidSources
+import dev.jdtech.jellyfin.models.TrackSelectionHelper
 import dev.jdtech.jellyfin.player.core.domain.models.ExternalSubtitle
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerAudioStream
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerChapter
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerItem
 import dev.jdtech.jellyfin.player.core.domain.models.TrickplayInfo
 import dev.jdtech.jellyfin.repository.JellyfinRepository
+import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import java.util.UUID
 import javax.inject.Inject
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -23,7 +25,12 @@ import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import timber.log.Timber
 
-class PlaylistManager @Inject internal constructor(private val repository: JellyfinRepository) {
+class PlaylistManager
+@Inject
+internal constructor(
+    private val repository: JellyfinRepository,
+    private val appPreferences: AppPreferences,
+) {
     private var startItem: FindroidItem? = null
     private var items: List<FindroidItem> = emptyList()
     private val playerItems: MutableList<PlayerItem> = mutableListOf()
@@ -35,6 +42,8 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         itemKind: BaseItemKind,
         mediaSourceIndex: Int? = null,
         startFromBeginning: Boolean = false,
+        audioStreamIndex: Int? = null,
+        subtitleStreamIndex: Int? = null,
     ): PlayerItem? {
         Timber.d("Retrieving initial player item")
 
@@ -126,7 +135,13 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
 
         val playbackPosition =
             if (!startFromBeginning) initialItem.playbackPositionTicks.div(10000) else 0
-        val playerItem = initialItem.toPlayerItem(mediaSourceIndex, playbackPosition)
+        val playerItem =
+            initialItem.toPlayerItem(
+                mediaSourceIndex = mediaSourceIndex,
+                playbackPosition = playbackPosition,
+                audioStreamIndex = audioStreamIndex,
+                subtitleStreamIndex = subtitleStreamIndex,
+            )
         playerItems.add(playerItem)
 
         return playerItem
@@ -209,6 +224,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         mediaSourceId: String,
         playbackPosition: Long,
         audioStreamIndex: Int? = null,
+        subtitleStreamIndex: Int? = null,
     ): PlayerItem? {
         val item = items.firstOrNull { it.id == itemId } ?: return null
         val reloadedItem =
@@ -217,6 +233,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                 playbackPosition = playbackPosition,
                 mediaSourceId = mediaSourceId,
                 audioStreamIndex = audioStreamIndex,
+                subtitleStreamIndex = subtitleStreamIndex,
             )
         playerItems.clear()
         playerItems.add(reloadedItem)
@@ -246,10 +263,21 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         playbackPosition: Long,
         mediaSourceId: String? = null,
         audioStreamIndex: Int? = null,
+        subtitleStreamIndex: Int? = null,
     ): PlayerItem {
         Timber.d("Converting FindroidItem ${this.id} to PlayerItem")
 
+        val itemScopeKey =
+            if (this is FindroidEpisode) {
+                TrackSelectionHelper.episodeScopeKey(id)
+            } else {
+                TrackSelectionHelper.movieScopeKey(id)
+            }
+        val seasonScopeKey = (this as? FindroidEpisode)?.let { TrackSelectionHelper.seasonScopeKey(it.seasonId) }
+
         val effectiveMaxBitrate = maxBitrate.takeIf { it > 0 }
+        val initialAudioStreamIndex =
+            audioStreamIndex ?: appPreferences.getRememberedAudioStreamIndex(itemScopeKey)
         val initialSourceId =
             when {
                 mediaSourceId != null -> mediaSourceId
@@ -270,48 +298,60 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                 id,
                 includePath = true,
                 maxBitrate = effectiveMaxBitrate,
-                audioStreamIndex = audioStreamIndex,
+                audioStreamIndex = initialAudioStreamIndex,
                 mediaSourceId = initialSourceId,
             )
         var mediaSource = selectMediaSource(mediaSources, initialSourceId, mediaSourceIndex)
 
+        val selectableAudio = TrackSelectionHelper.audioStreams(mediaSource)
+        val resolvedAudioStreamIndex =
+            audioStreamIndex
+                ?: TrackSelectionHelper.resolveInitialAudioIndex(
+                    source = mediaSource,
+                    streams = selectableAudio,
+                    itemScopeKey = itemScopeKey,
+                    seasonScopeKey = seasonScopeKey,
+                    appPreferences = appPreferences,
+                )
+
         if (
             effectiveMaxBitrate != null &&
-                initialSourceId == null &&
                 mediaSource.isTranscoding &&
-                mediaSource.id.isNotBlank()
+                mediaSource.id.isNotBlank() &&
+                (initialSourceId == null || resolvedAudioStreamIndex != initialAudioStreamIndex)
         ) {
             mediaSources =
                 repository.getMediaSources(
                     id,
                     includePath = true,
                     maxBitrate = effectiveMaxBitrate,
-                    audioStreamIndex = audioStreamIndex,
+                    audioStreamIndex = resolvedAudioStreamIndex,
                     mediaSourceId = mediaSource.id,
                 )
             mediaSource = selectMediaSource(mediaSources, mediaSource.id, mediaSourceIndex)
         }
+        val externalSubtitleStreams =
+            mediaSource.mediaStreams.filter { mediaStream ->
+                val isExternalDelivery =
+                    if (mediaSource.isTranscoding) {
+                        mediaStream.isExternal ||
+                            mediaStream.deliveryMethod == SubtitleDeliveryMethod.EXTERNAL
+                    } else {
+                        mediaStream.isExternal
+                    }
+                isExternalDelivery &&
+                    mediaStream.type == MediaStreamType.SUBTITLE &&
+                    !mediaStream.path.isNullOrBlank()
+            }
         val externalSubtitles =
-            mediaSource.mediaStreams
-                .filter { mediaStream ->
-                    val isExternalDelivery =
-                        if (mediaSource.isTranscoding) {
-                            mediaStream.isExternal ||
-                                mediaStream.deliveryMethod == SubtitleDeliveryMethod.EXTERNAL
-                        } else {
-                            mediaStream.isExternal
-                        }
-                    isExternalDelivery &&
-                        mediaStream.type == MediaStreamType.SUBTITLE &&
-                        !mediaStream.path.isNullOrBlank()
-                }
-                .map { mediaStream ->
-                    val subtitleTitle =
-                        mediaStream.displayTitle?.ifBlank { mediaStream.title } ?: mediaStream.title
-                    ExternalSubtitle(
-                        subtitleTitle,
-                        mediaStream.language,
-                        mediaStream.path!!.toUri(),
+            externalSubtitleStreams.map { mediaStream ->
+                val subtitleTitle =
+                    mediaStream.displayTitle?.ifBlank { mediaStream.title } ?: mediaStream.title
+                ExternalSubtitle(
+                    title = subtitleTitle,
+                    language = mediaStream.language,
+                    uri = mediaStream.path!!.toUri(),
+                    mimeType =
                         when (mediaStream.codec.lowercase()) {
                             "subrip" -> MimeTypes.APPLICATION_SUBRIP
                             "srt" -> MimeTypes.APPLICATION_SUBRIP
@@ -322,8 +362,31 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                             "ttml" -> MimeTypes.APPLICATION_TTML
                             else -> MimeTypes.TEXT_UNKNOWN
                         },
-                    )
-                }
+                    streamIndex = mediaStream.index.takeIf { it >= 0 },
+                )
+            }
+        val finalSelectableAudio = TrackSelectionHelper.audioStreams(mediaSource)
+        val finalSelectableSubtitles = TrackSelectionHelper.subtitleStreams(mediaSource)
+        val resolvedSubtitleStreamIndex =
+            subtitleStreamIndex
+                ?: TrackSelectionHelper.resolveInitialSubtitleIndex(
+                    source = mediaSource,
+                    streams = finalSelectableSubtitles,
+                    itemScopeKey = itemScopeKey,
+                    seasonScopeKey = seasonScopeKey,
+                    appPreferences = appPreferences,
+                )
+        val externalStreamIndices = externalSubtitleStreams.mapNotNull { it.index.takeIf { idx -> idx >= 0 } }.toSet()
+        val embeddedAudioStreamIndices =
+            finalSelectableAudio.filter { !it.isExternal }.map { it.streamIndex }
+        val embeddedSubtitleStreamIndices =
+            if (mediaSource.isTranscoding) {
+                emptyList()
+            } else {
+                finalSelectableSubtitles
+                    .filter { !it.isExternal && it.streamIndex !in externalStreamIndices }
+                    .map { it.streamIndex }
+            }
         val audioStreams =
             mediaSource.mediaStreams
                 .filter { it.type == MediaStreamType.AUDIO && it.index >= 0 }
@@ -377,7 +440,15 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             isLocal = mediaSource.type == FindroidSourceType.LOCAL,
             sourceBitrate = mediaSource.bitrate,
             audioStreams = audioStreams,
-            selectedAudioStreamIndex = audioStreamIndex ?: mediaSource.defaultAudioStreamIndex,
+            selectedAudioStreamIndex =
+                resolvedAudioStreamIndex ?: mediaSource.defaultAudioStreamIndex,
+            seasonId = (this as? FindroidEpisode)?.seasonId,
+            selectedSubtitleStreamIndex = resolvedSubtitleStreamIndex,
+            embeddedAudioStreamIndices = embeddedAudioStreamIndices,
+            embeddedSubtitleStreamIndices = embeddedSubtitleStreamIndices,
+            audioTrackSignatures = finalSelectableAudio.associate { it.streamIndex to it.signature },
+            subtitleTrackSignatures =
+                finalSelectableSubtitles.associate { it.streamIndex to it.signature },
         )
     }
 

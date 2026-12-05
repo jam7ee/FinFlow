@@ -120,4 +120,6 @@
     <string name="switched_to_external">Switched to external connection</string>
     <string name="switched_address_generic">Switched server address</string>
     <string name="quick_toggle_address_unavailable">Add LAN &amp; external addresses in server settings first</string>
+    <string name="select_audio_track">Select audio track</string>
+    <string name="select_subtitle_track">Select subtitle track</string>
 </resources>

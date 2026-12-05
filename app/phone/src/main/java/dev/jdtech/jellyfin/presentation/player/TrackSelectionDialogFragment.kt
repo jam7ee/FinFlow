@@ -1,17 +1,26 @@
 package dev.jdtech.jellyfin.presentation.player
 
 import android.app.Dialog
+import android.graphics.Typeface
 import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.DialogFragment
 import androidx.media3.common.C
+import com.google.android.material.R as MaterialR
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jdtech.jellyfin.player.local.R
 import dev.jdtech.jellyfin.player.local.domain.getTrackNames
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
 import java.lang.IllegalStateException
+import java.util.Locale
 
 class TrackSelectionDialogFragment(
     private val type: @C.TrackType Int,
@@ -51,7 +60,12 @@ class TrackSelectionDialogFragment(
             viewModel.player.currentTracks.groups.filter { it.type == type && it.isSupported }
         return activity?.let { activity ->
             val builder = MaterialAlertDialogBuilder(activity)
-            builder.setTitle(getString(titleResource)).setSingleChoiceItems(
+            if (type == C.TRACK_TYPE_TEXT) {
+                builder.setCustomTitle(createSubtitleHeaderView(getString(titleResource)))
+            } else {
+                builder.setTitle(getString(titleResource))
+            }
+            builder.setSingleChoiceItems(
                 arrayOf(getString(R.string.none)) +
                     tracksGroups.getTrackNames(), // Add "None" at the top of the list
                 tracksGroups.indexOfFirst { it.isSelected } +
@@ -66,6 +80,90 @@ class TrackSelectionDialogFragment(
             }
             builder.create()
         } ?: throw IllegalStateException("Activity cannot be null")
+    }
+
+    private fun createSubtitleHeaderView(title: String): View {
+        val context = requireContext()
+        val density = context.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+
+        val root =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(24), dp(20), dp(24), dp(4))
+            }
+
+        val titleView =
+            TextView(context).apply {
+                text = title
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+        root.addView(titleView)
+
+        val offsetRow =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(10), 0, 0)
+            }
+
+        val labelView =
+            TextView(context).apply {
+                text = getString(R.string.subtitle_offset)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+        offsetRow.addView(labelView)
+
+        val offsetValueView =
+            TextView(context).apply {
+                text = formatOffset(viewModel.uiState.value.subtitleOffsetMs)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                minWidth = dp(52)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                setOnClickListener {
+                    viewModel.resetSubtitleOffset()
+                    text = formatOffset(viewModel.uiState.value.subtitleOffsetMs)
+                }
+            }
+
+        fun makeStepButton(label: String, deltaMs: Long): MaterialButton {
+            return MaterialButton(context, null, MaterialR.attr.borderlessButtonStyle).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = dp(34)
+                minimumHeight = dp(34)
+                insetTop = 0
+                insetBottom = 0
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                setOnClickListener {
+                    viewModel.adjustSubtitleOffsetMs(deltaMs)
+                    offsetValueView.text = formatOffset(viewModel.uiState.value.subtitleOffsetMs)
+                }
+            }
+        }
+
+        offsetRow.addView(makeStepButton("-0.5s", -500L))
+        offsetRow.addView(makeStepButton("-0.1s", -100L))
+        offsetRow.addView(offsetValueView)
+        offsetRow.addView(makeStepButton("+0.1s", 100L))
+        offsetRow.addView(makeStepButton("+0.5s", 500L))
+
+        root.addView(offsetRow)
+        return root
+    }
+
+    private fun formatOffset(offsetMs: Long): String {
+        return if (offsetMs == 0L) {
+            "0.0s"
+        } else {
+            String.format(Locale.US, "%+.1fs", offsetMs / 1000.0)
+        }
     }
 
     override fun onDestroy() {

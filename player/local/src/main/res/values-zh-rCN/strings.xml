@@ -28,4 +28,11 @@
     <string name="player_controls_skip_commercial">跳过广告</string>
     <string name="player_controls_skip_unknown">跳过</string>
     <string name="player_controls_skip_preview">跳过预告</string>
+    <string name="subtitle_offset">字幕偏移</string>
+    <string name="subtitle_offset_value">字幕偏移：%1$s</string>
+    <string name="subtitle_offset_drag_hint">在画面任意位置左右滑动调整</string>
+    <string name="subtitle_offset_reset">归零</string>
+    <string name="subtitle_offset_done">完成</string>
+    <string name="subtitle_offset_restored">已应用字幕偏移 %1$s</string>
+    <string name="subtitle_dropped_during_transcode">转码播放时不支持图形字幕</string>
 </resources>

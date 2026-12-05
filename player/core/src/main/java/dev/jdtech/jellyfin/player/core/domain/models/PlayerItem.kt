@@ -23,4 +23,13 @@ data class PlayerItem(
     val sourceBitrate: Int? = null,
     val audioStreams: List<PlayerAudioStream> = emptyList(),
     val selectedAudioStreamIndex: Int? = null,
-) : Parcelable
+    val seasonId: UUID? = null,
+    val selectedSubtitleStreamIndex: Int? = null,
+    val embeddedAudioStreamIndices: List<Int> = emptyList(),
+    val embeddedSubtitleStreamIndices: List<Int> = emptyList(),
+    val audioTrackSignatures: Map<Int, String> = emptyMap(),
+    val subtitleTrackSignatures: Map<Int, String> = emptyMap(),
+) : Parcelable {
+    val subtitleOffsetKey: String
+        get() = if (seasonId != null) "season_$seasonId" else "movie_$itemId"
+}

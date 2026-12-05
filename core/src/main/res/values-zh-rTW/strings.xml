@@ -120,4 +120,6 @@
     <string name="switched_to_external">已切換至外網連線</string>
     <string name="switched_address_generic">已切換伺服器位址</string>
     <string name="quick_toggle_address_unavailable">請先在伺服器位址中設定內網與外網位址</string>
+    <string name="select_audio_track">選擇音軌</string>
+    <string name="select_subtitle_track">選擇字幕軌道</string>
 </resources>

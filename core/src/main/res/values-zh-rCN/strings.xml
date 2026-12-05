@@ -119,4 +119,6 @@
     <string name="switched_to_external">已切换至外网连接</string>
     <string name="switched_address_generic">已切换服务器地址</string>
     <string name="quick_toggle_address_unavailable">请先在服务器地址中配置内网与外网地址</string>
+    <string name="select_audio_track">选择音轨</string>
+    <string name="select_subtitle_track">选择字幕轨</string>
 </resources>

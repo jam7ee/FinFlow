@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -35,6 +36,9 @@ import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.jdtech.jellyfin.PlayerActivity
 import dev.jdtech.jellyfin.core.R as CoreR
@@ -53,6 +57,7 @@ import dev.jdtech.jellyfin.presentation.film.components.ItemButtonsBar
 import dev.jdtech.jellyfin.presentation.film.components.ItemHeader
 import dev.jdtech.jellyfin.presentation.film.components.ItemTopBar
 import dev.jdtech.jellyfin.presentation.film.components.OverviewText
+import dev.jdtech.jellyfin.presentation.film.components.TrackSelectorRow
 import dev.jdtech.jellyfin.presentation.film.components.VideoMetadataBar
 import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
 import dev.jdtech.jellyfin.presentation.theme.spacings
@@ -75,11 +80,22 @@ fun EpisodeScreen(
 ) {
     val context = LocalContext.current
     val isOfflineMode = LocalOfflineMode.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     val downloaderState by downloaderViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadEpisode(episodeId = episodeId) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshTrackSelections()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(state.episode) {
         state.episode?.let { episode -> downloaderViewModel.update(episode) }
@@ -110,6 +126,12 @@ fun EpisodeScreen(
                     intent.putExtra("itemId", episodeId.toString())
                     intent.putExtra("itemKind", BaseItemKind.EPISODE.serialName)
                     intent.putExtra("startFromBeginning", action.startFromBeginning)
+                    state.selectedAudioStreamIndex?.let {
+                        intent.putExtra("audioStreamIndex", it)
+                    }
+                    state.selectedSubtitleStreamIndex?.let {
+                        intent.putExtra("subtitleStreamIndex", it)
+                    }
                     context.startActivity(intent)
                 }
                 is EpisodeAction.OnBackClick -> navigateBack()
@@ -180,6 +202,20 @@ private fun EpisodeScreenLayout(
                 )
                 Column(modifier = Modifier.padding(start = paddingStart, end = paddingEnd)) {
                     Spacer(Modifier.height(MaterialTheme.spacings.small))
+                    TrackSelectorRow(
+                        audioStreams = state.audioStreams,
+                        subtitleStreams = state.subtitleStreams,
+                        selectedAudioStreamIndex = state.selectedAudioStreamIndex,
+                        selectedSubtitleStreamIndex = state.selectedSubtitleStreamIndex,
+                        onSelectAudioTrack = { index ->
+                            onAction(EpisodeAction.SelectAudioTrack(index))
+                        },
+                        onSelectSubtitleTrack = { index ->
+                            onAction(EpisodeAction.SelectSubtitleTrack(index))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(MaterialTheme.spacings.small))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
@@ -215,9 +251,37 @@ private fun EpisodeScreenLayout(
                         }
                     }
                     Spacer(Modifier.height(MaterialTheme.spacings.small))
+                    TrackSelectorRow(
+                        audioStreams = state.audioStreams,
+                        subtitleStreams = state.subtitleStreams,
+                        selectedAudioStreamIndex = state.selectedAudioStreamIndex,
+                        selectedSubtitleStreamIndex = state.selectedSubtitleStreamIndex,
+                        onSelectAudioTrack = { index ->
+                            onAction(EpisodeAction.SelectAudioTrack(index))
+                        },
+                        onSelectSubtitleTrack = { index ->
+                            onAction(EpisodeAction.SelectSubtitleTrack(index))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(MaterialTheme.spacings.small))
                     state.videoMetadata?.let { videoMetadata ->
                         VideoMetadataBar(videoMetadata)
                         Spacer(Modifier.height(MaterialTheme.spacings.small))
+                    TrackSelectorRow(
+                        audioStreams = state.audioStreams,
+                        subtitleStreams = state.subtitleStreams,
+                        selectedAudioStreamIndex = state.selectedAudioStreamIndex,
+                        selectedSubtitleStreamIndex = state.selectedSubtitleStreamIndex,
+                        onSelectAudioTrack = { index ->
+                            onAction(EpisodeAction.SelectAudioTrack(index))
+                        },
+                        onSelectSubtitleTrack = { index ->
+                            onAction(EpisodeAction.SelectSubtitleTrack(index))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(MaterialTheme.spacings.small))
                     }
                     ItemButtonsBar(
                         item = episode,
@@ -246,6 +310,20 @@ private fun EpisodeScreenLayout(
                         },
                         onDownloadDeleteClick = {
                             onDownloaderAction(DownloaderAction.DeleteDownload(episode))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(MaterialTheme.spacings.small))
+                    TrackSelectorRow(
+                        audioStreams = state.audioStreams,
+                        subtitleStreams = state.subtitleStreams,
+                        selectedAudioStreamIndex = state.selectedAudioStreamIndex,
+                        selectedSubtitleStreamIndex = state.selectedSubtitleStreamIndex,
+                        onSelectAudioTrack = { index ->
+                            onAction(EpisodeAction.SelectAudioTrack(index))
+                        },
+                        onSelectSubtitleTrack = { index ->
+                            onAction(EpisodeAction.SelectSubtitleTrack(index))
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )

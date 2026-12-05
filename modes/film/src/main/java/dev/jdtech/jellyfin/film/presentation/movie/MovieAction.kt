@@ -20,4 +20,8 @@ sealed interface MovieAction {
     data object OnHomeClick : MovieAction
 
     data class NavigateToPerson(val personId: UUID) : MovieAction
+
+    data class SelectAudioTrack(val streamIndex: Int) : MovieAction
+
+    data class SelectSubtitleTrack(val streamIndex: Int) : MovieAction
 }

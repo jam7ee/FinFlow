@@ -321,6 +321,7 @@ class MPVPlayer(
     private var initialIndex: Int = 0
     private var initialSeekTo: Long = 0L
     private var oldMediaItem: MediaItem? = null
+    private var subtitleDelaySeconds: Double = 0.0
 
     // mpv events
     override fun eventProperty(property: String) {
@@ -458,6 +459,7 @@ class MPVPlayer(
                     isSeekable = mpvLib.getPropertyBoolean("seekable") == true
                     currentDurationMs =
                         (mpvLib.getPropertyDouble("duration")?.times(C.MILLIS_PER_SECOND))?.toLong()
+                    mpvLib.setPropertyDouble("sub-delay", subtitleDelaySeconds)
                 }
                 MpvEvent.MPV_EVENT_SEEK -> {
                     setPlayerStateAndNotifyIfChanged(playbackState = STATE_BUFFERING)
@@ -1038,11 +1040,17 @@ class MPVPlayer(
         internalMediaItems.getOrNull(index)?.let { mediaItem ->
             resetInternalState()
             mediaItem.localConfiguration?.subtitleConfigurations?.forEach { subtitle ->
+                val flag =
+                    if ((subtitle.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0) {
+                        "select"
+                    } else {
+                        "auto"
+                    }
                 initialCommands.add(
                     arrayOf(
                         /* command= */ "sub-add",
                         /* url= */ "${subtitle.uri}",
-                        /* flags= */ "auto",
+                        /* flags= */ flag,
                         /* title= */ "${subtitle.label}",
                         /* lang= */ "${subtitle.language}",
                     ),
@@ -1128,27 +1136,46 @@ class MPVPlayer(
     }
 
     override fun setTrackSelectionParameters(parameters: TrackSelectionParameters) {
+        val oldParameters = trackSelectionParameters
         trackSelectionParameters = parameters
 
-        // Disabled track types
-        val disabledTrackTypes =
-            parameters.disabledTrackTypes.map { MPVTrackType.fromMedia3TrackType(it) }
+        val oldDisabled =
+            oldParameters.disabledTrackTypes.map { MPVTrackType.fromMedia3TrackType(it) }.toSet()
+        val newDisabled =
+            parameters.disabledTrackTypes.map { MPVTrackType.fromMedia3TrackType(it) }.toSet()
 
-        // Overrides
-        val notOverriddenTypes =
-            mutableSetOf(MPVTrackType.VIDEO, MPVTrackType.AUDIO, MPVTrackType.SUBTITLE)
-        for (override in parameters.overrides) {
-            val trackType = MPVTrackType.fromMedia3TrackType(override.key.type)
-            notOverriddenTypes.remove(trackType)
-            val id = override.key.getFormat(0).id ?: continue
+        val oldOverridesByType =
+            oldParameters.overrides.entries.associate {
+                MPVTrackType.fromMedia3TrackType(it.key.type) to it.key.getFormat(0).id
+            }
+        val newOverridesByType =
+            parameters.overrides.entries.associate {
+                MPVTrackType.fromMedia3TrackType(it.key.type) to it.key.getFormat(0).id
+            }
 
-            selectTrack(trackType, id)
-        }
-        for (notOverriddenType in notOverriddenTypes) {
-            if (notOverriddenType in disabledTrackTypes) {
-                selectTrack(notOverriddenType, "no")
-            } else {
-                selectTrack(notOverriddenType, "auto")
+        for (trackType in listOf(MPVTrackType.VIDEO, MPVTrackType.AUDIO, MPVTrackType.SUBTITLE)) {
+            val oldTarget =
+                when {
+                    trackType in oldDisabled -> "no"
+                    oldOverridesByType[trackType] != null -> oldOverridesByType[trackType]!!
+                    else -> "auto"
+                }
+            val newTarget =
+                when {
+                    trackType in newDisabled -> "no"
+                    newOverridesByType[trackType] != null -> newOverridesByType[trackType]!!
+                    else -> "auto"
+                }
+            if (newTarget != "auto" || newTarget != oldTarget) {
+                selectTrack(trackType, newTarget)
+                if (
+                    trackType == MPVTrackType.SUBTITLE &&
+                        isPlayerReady &&
+                        newTarget != "no" &&
+                        newTarget != "auto"
+                ) {
+                    mpvLib.command(arrayOf("sub-reload"))
+                }
             }
         }
     }
@@ -1506,6 +1533,13 @@ class MPVPlayer(
 
     override fun setAudioAttributes(audioAttributes: AudioAttributes, handleAudioFocus: Boolean) {
         TODO("Not yet implemented")
+    }
+
+    fun setSubtitleDelayMs(delayMs: Long) {
+        subtitleDelaySeconds = delayMs / 1000.0
+        if (!released) {
+            mpvLib.setPropertyDouble("sub-delay", subtitleDelaySeconds)
+        }
     }
 
     fun updateZoomMode(enabled: Boolean) {

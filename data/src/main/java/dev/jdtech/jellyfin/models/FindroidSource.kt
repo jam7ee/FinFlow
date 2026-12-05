@@ -19,6 +19,7 @@ data class FindroidSource(
     val isTranscoding: Boolean = false,
     val bitrate: Int? = null,
     val defaultAudioStreamIndex: Int? = null,
+    val defaultSubtitleStreamIndex: Int? = null,
 )
 
 suspend fun MediaSourceInfo.toFindroidSource(
@@ -71,6 +72,7 @@ suspend fun MediaSourceInfo.toFindroidSource(
         isTranscoding = useTranscoding,
         bitrate = bitrate,
         defaultAudioStreamIndex = defaultAudioStreamIndex,
+        defaultSubtitleStreamIndex = defaultSubtitleStreamIndex,
     )
 }
 
