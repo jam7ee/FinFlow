@@ -65,6 +65,7 @@ import org.jellyfin.sdk.model.api.PlayMethod
 import timber.log.Timber
 
 @HiltViewModel
+@OptIn(UnstableApi::class)
 class PlayerViewModel
 @Inject
 constructor(
@@ -176,7 +177,6 @@ constructor(
             when (playerBackend) {
                 "exoplayer" -> {
                     val renderersFactory =
-                        @OptIn(UnstableApi::class)
                         object : DefaultRenderersFactory(application) {
                                 override fun buildTextRenderers(
                                     context: Context,
@@ -197,7 +197,6 @@ constructor(
                             .setExtensionRendererMode(
                                 DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
                             )
-                    @OptIn(UnstableApi::class)
                     val loadControl =
                         DefaultLoadControl.Builder()
                             .setPrioritizeTimeOverSizeThresholds(true)
@@ -552,7 +551,8 @@ constructor(
                             currentSelectedSubtitleStreamIndex = item.selectedSubtitleStreamIndex
                         }
 
-                        val savedOffsetMs = appPreferences.getSubtitleOffsetMs(item.subtitleOffsetKey)
+                        val savedOffsetMs =
+                            appPreferences.getSubtitleOffsetMs(item.subtitleOffsetKey)
                         committedSubtitleOffsetMs = savedOffsetMs
                         applySubtitleOffsetInternal(
                             offsetMs = savedOffsetMs,
@@ -560,7 +560,9 @@ constructor(
                             forceExoRefresh = false,
                         )
                         if (savedOffsetMs != 0L) {
-                            eventsChannel.trySend(PlayerEvents.SubtitleOffsetRestored(savedOffsetMs))
+                            eventsChannel.trySend(
+                                PlayerEvents.SubtitleOffsetRestored(savedOffsetMs),
+                            )
                         }
 
                         val targetSub = item.selectedSubtitleStreamIndex
@@ -573,7 +575,9 @@ constructor(
                         ) {
                             droppedSubtitleNotifiedForItemId = item.itemId
                             eventsChannel.trySend(
-                                PlayerEvents.ShowMessage(R.string.subtitle_dropped_during_transcode),
+                                PlayerEvents.ShowMessage(
+                                    R.string.subtitle_dropped_during_transcode,
+                                ),
                             )
                         }
 
@@ -693,7 +697,8 @@ constructor(
         var shouldRefreshExoSubtitle = false
 
         if (appliedInitialAudioForItemId != currentItem.itemId) {
-            val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
+            val audioGroups =
+                tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
             if (
                 !currentItem.isTranscoding &&
                     currentItem.selectedAudioStreamIndex != null &&
@@ -722,12 +727,15 @@ constructor(
         }
 
         if (appliedInitialSubForItemId != currentItem.itemId) {
-            val targetSub = currentSelectedSubtitleStreamIndex ?: currentItem.selectedSubtitleStreamIndex
+            val targetSub =
+                currentSelectedSubtitleStreamIndex ?: currentItem.selectedSubtitleStreamIndex
             val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
             if (targetSub == null) {
                 appliedInitialSubForItemId = currentItem.itemId
             } else if (targetSub == AppPreferences.SUBTITLE_OFF) {
-                if (!player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+                if (
+                    !player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+                ) {
                     paramsBuilder =
                         paramsBuilder
                             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -749,8 +757,10 @@ constructor(
                         if (
                             player !is MPVPlayer &&
                                 (currentItem.isTranscoding ||
-                                    targetGroup.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") ==
-                                        true)
+                                    targetGroup.mediaTrackGroup
+                                        .getFormat(0)
+                                        .id
+                                        ?.startsWith("ext_") == true)
                         ) {
                             shouldRefreshExoSubtitle = true
                         }
@@ -766,7 +776,9 @@ constructor(
             player.trackSelectionParameters = paramsBuilder.build()
             if (shouldRefreshExoSubtitle) {
                 val pos = player.currentPosition
-                if (pos != C.TIME_UNSET && pos >= 0L && player.playbackState == Player.STATE_READY) {
+                if (
+                    pos != C.TIME_UNSET && pos >= 0L && player.playbackState == Player.STATE_READY
+                ) {
                     player.seekTo(pos)
                 }
             }
@@ -816,10 +828,9 @@ constructor(
         if (!item.isTranscoding) {
             val embeddedOrdinal = item.embeddedSubtitleStreamIndices.indexOf(streamIndex)
             if (embeddedOrdinal >= 0) {
-                val embeddedGroups =
-                    textGroups.filter {
-                        it.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") != true
-                    }
+                val embeddedGroups = textGroups.filter {
+                    it.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") != true
+                }
                 return embeddedGroups.getOrNull(embeddedOrdinal)
             }
         }
@@ -866,7 +877,8 @@ constructor(
                     persistTrackSelection(currentItem, trackType, resolvedIndex)
                 }
 
-                // Force ExoPlayer to pull lazy-loaded external subtitles and refresh cues immediately
+                // Force ExoPlayer to pull lazy-loaded external subtitles and refresh cues
+                // immediately
                 val isExternalOrTranscode =
                     currentItem?.isTranscoding == true ||
                         selectedGroup.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") == true
@@ -926,8 +938,9 @@ constructor(
             return null
         }
 
-        val embeddedGroups =
-            supportedGroups.filter { it.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") != true }
+        val embeddedGroups = supportedGroups.filter {
+            it.mediaTrackGroup.getFormat(0).id?.startsWith("ext_") != true
+        }
         val embeddedIndex = embeddedGroups.indexOf(group)
         return if (embeddedIndex >= 0) {
             item.embeddedSubtitleStreamIndices.getOrNull(embeddedIndex)
@@ -986,7 +999,11 @@ constructor(
                 (clamped > committedSubtitleOffsetMs ||
                     !player.isPlaying ||
                     clamped != committedSubtitleOffsetMs)
-        applySubtitleOffsetInternal(offsetMs = clamped, persist = true, forceExoRefresh = needsRefresh)
+        applySubtitleOffsetInternal(
+            offsetMs = clamped,
+            persist = true,
+            forceExoRefresh = needsRefresh,
+        )
         committedSubtitleOffsetMs = clamped
     }
 
@@ -1316,6 +1333,7 @@ constructor(
             viewModelScope.launch { connectionManager.evaluateAndApply(force = false) }
         }
     }
+
     companion object {
         const val MIN_SUBTITLE_OFFSET_MS = -60_000L
         const val MAX_SUBTITLE_OFFSET_MS = 60_000L

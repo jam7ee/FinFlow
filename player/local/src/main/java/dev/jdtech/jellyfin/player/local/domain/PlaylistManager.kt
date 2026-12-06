@@ -273,7 +273,8 @@ internal constructor(
             } else {
                 TrackSelectionHelper.movieScopeKey(id)
             }
-        val seasonScopeKey = (this as? FindroidEpisode)?.let { TrackSelectionHelper.seasonScopeKey(it.seasonId) }
+        val seasonScopeKey =
+            (this as? FindroidEpisode)?.let { TrackSelectionHelper.seasonScopeKey(it.seasonId) }
 
         val effectiveMaxBitrate = maxBitrate.takeIf { it > 0 }
         val initialAudioStreamIndex =
@@ -343,28 +344,27 @@ internal constructor(
                     mediaStream.type == MediaStreamType.SUBTITLE &&
                     !mediaStream.path.isNullOrBlank()
             }
-        val externalSubtitles =
-            externalSubtitleStreams.map { mediaStream ->
-                val subtitleTitle =
-                    mediaStream.displayTitle?.ifBlank { mediaStream.title } ?: mediaStream.title
-                ExternalSubtitle(
-                    title = subtitleTitle,
-                    language = mediaStream.language,
-                    uri = mediaStream.path!!.toUri(),
-                    mimeType =
-                        when (mediaStream.codec.lowercase()) {
-                            "subrip" -> MimeTypes.APPLICATION_SUBRIP
-                            "srt" -> MimeTypes.APPLICATION_SUBRIP
-                            "webvtt" -> MimeTypes.TEXT_VTT
-                            "vtt" -> MimeTypes.TEXT_VTT
-                            "ass" -> MimeTypes.TEXT_SSA
-                            "ssa" -> MimeTypes.TEXT_SSA
-                            "ttml" -> MimeTypes.APPLICATION_TTML
-                            else -> MimeTypes.TEXT_UNKNOWN
-                        },
-                    streamIndex = mediaStream.index.takeIf { it >= 0 },
-                )
-            }
+        val externalSubtitles = externalSubtitleStreams.map { mediaStream ->
+            val subtitleTitle =
+                mediaStream.displayTitle?.ifBlank { mediaStream.title } ?: mediaStream.title
+            ExternalSubtitle(
+                title = subtitleTitle,
+                language = mediaStream.language,
+                uri = mediaStream.path!!.toUri(),
+                mimeType =
+                    when (mediaStream.codec.lowercase()) {
+                        "subrip" -> MimeTypes.APPLICATION_SUBRIP
+                        "srt" -> MimeTypes.APPLICATION_SUBRIP
+                        "webvtt" -> MimeTypes.TEXT_VTT
+                        "vtt" -> MimeTypes.TEXT_VTT
+                        "ass" -> MimeTypes.TEXT_SSA
+                        "ssa" -> MimeTypes.TEXT_SSA
+                        "ttml" -> MimeTypes.APPLICATION_TTML
+                        else -> MimeTypes.TEXT_UNKNOWN
+                    },
+                streamIndex = mediaStream.index.takeIf { it >= 0 },
+            )
+        }
         val finalSelectableAudio = TrackSelectionHelper.audioStreams(mediaSource)
         val finalSelectableSubtitles = TrackSelectionHelper.subtitleStreams(mediaSource)
         val resolvedSubtitleStreamIndex =
@@ -376,7 +376,8 @@ internal constructor(
                     seasonScopeKey = seasonScopeKey,
                     appPreferences = appPreferences,
                 )
-        val externalStreamIndices = externalSubtitleStreams.mapNotNull { it.index.takeIf { idx -> idx >= 0 } }.toSet()
+        val externalStreamIndices =
+            externalSubtitleStreams.mapNotNull { it.index.takeIf { idx -> idx >= 0 } }.toSet()
         val embeddedAudioStreamIndices =
             finalSelectableAudio.filter { !it.isExternal }.map { it.streamIndex }
         val embeddedSubtitleStreamIndices =
@@ -446,7 +447,8 @@ internal constructor(
             selectedSubtitleStreamIndex = resolvedSubtitleStreamIndex,
             embeddedAudioStreamIndices = embeddedAudioStreamIndices,
             embeddedSubtitleStreamIndices = embeddedSubtitleStreamIndices,
-            audioTrackSignatures = finalSelectableAudio.associate { it.streamIndex to it.signature },
+            audioTrackSignatures =
+                finalSelectableAudio.associate { it.streamIndex to it.signature },
             subtitleTrackSignatures =
                 finalSelectableSubtitles.associate { it.streamIndex to it.signature },
         )

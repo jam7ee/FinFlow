@@ -13,7 +13,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.DialogFragment
 import androidx.media3.common.C
-import com.google.android.material.R as MaterialR
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jdtech.jellyfin.player.local.R
@@ -112,7 +111,8 @@ class TrackSelectionDialogFragment(
             TextView(context).apply {
                 text = getString(R.string.subtitle_offset)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams =
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
         offsetRow.addView(labelView)
 
@@ -131,7 +131,7 @@ class TrackSelectionDialogFragment(
             }
 
         fun makeStepButton(label: String, deltaMs: Long): MaterialButton {
-            return MaterialButton(context, null, MaterialR.attr.borderlessButtonStyle).apply {
+            return MaterialButton(context, null, android.R.attr.borderlessButtonStyle).apply {
                 text = label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 minWidth = 0

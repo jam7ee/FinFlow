@@ -126,9 +126,7 @@ fun EpisodeScreen(
                     intent.putExtra("itemId", episodeId.toString())
                     intent.putExtra("itemKind", BaseItemKind.EPISODE.serialName)
                     intent.putExtra("startFromBeginning", action.startFromBeginning)
-                    state.selectedAudioStreamIndex?.let {
-                        intent.putExtra("audioStreamIndex", it)
-                    }
+                    state.selectedAudioStreamIndex?.let { intent.putExtra("audioStreamIndex", it) }
                     state.selectedSubtitleStreamIndex?.let {
                         intent.putExtra("subtitleStreamIndex", it)
                     }
@@ -202,20 +200,6 @@ private fun EpisodeScreenLayout(
                 )
                 Column(modifier = Modifier.padding(start = paddingStart, end = paddingEnd)) {
                     Spacer(Modifier.height(MaterialTheme.spacings.small))
-                    TrackSelectorRow(
-                        audioStreams = state.audioStreams,
-                        subtitleStreams = state.subtitleStreams,
-                        selectedAudioStreamIndex = state.selectedAudioStreamIndex,
-                        selectedSubtitleStreamIndex = state.selectedSubtitleStreamIndex,
-                        onSelectAudioTrack = { index ->
-                            onAction(EpisodeAction.SelectAudioTrack(index))
-                        },
-                        onSelectSubtitleTrack = { index ->
-                            onAction(EpisodeAction.SelectSubtitleTrack(index))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(MaterialTheme.spacings.small))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
@@ -251,37 +235,9 @@ private fun EpisodeScreenLayout(
                         }
                     }
                     Spacer(Modifier.height(MaterialTheme.spacings.small))
-                    TrackSelectorRow(
-                        audioStreams = state.audioStreams,
-                        subtitleStreams = state.subtitleStreams,
-                        selectedAudioStreamIndex = state.selectedAudioStreamIndex,
-                        selectedSubtitleStreamIndex = state.selectedSubtitleStreamIndex,
-                        onSelectAudioTrack = { index ->
-                            onAction(EpisodeAction.SelectAudioTrack(index))
-                        },
-                        onSelectSubtitleTrack = { index ->
-                            onAction(EpisodeAction.SelectSubtitleTrack(index))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(MaterialTheme.spacings.small))
                     state.videoMetadata?.let { videoMetadata ->
                         VideoMetadataBar(videoMetadata)
                         Spacer(Modifier.height(MaterialTheme.spacings.small))
-                    TrackSelectorRow(
-                        audioStreams = state.audioStreams,
-                        subtitleStreams = state.subtitleStreams,
-                        selectedAudioStreamIndex = state.selectedAudioStreamIndex,
-                        selectedSubtitleStreamIndex = state.selectedSubtitleStreamIndex,
-                        onSelectAudioTrack = { index ->
-                            onAction(EpisodeAction.SelectAudioTrack(index))
-                        },
-                        onSelectSubtitleTrack = { index ->
-                            onAction(EpisodeAction.SelectSubtitleTrack(index))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(MaterialTheme.spacings.small))
                     }
                     ItemButtonsBar(
                         item = episode,

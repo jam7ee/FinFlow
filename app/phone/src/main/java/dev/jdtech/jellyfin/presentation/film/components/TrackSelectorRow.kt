@@ -68,9 +68,8 @@ fun TrackSelectorRow(
             selectedSubtitleStreamIndex == AppPreferences.SUBTITLE_OFF ->
                 stringResource(CoreR.string.none)
             selectedSubtitleStreamIndex != null ->
-                subtitleStreams
-                    .firstOrNull { it.streamIndex == selectedSubtitleStreamIndex }
-                    ?.label ?: stringResource(CoreR.string.subtitle)
+                subtitleStreams.firstOrNull { it.streamIndex == selectedSubtitleStreamIndex }?.label
+                    ?: stringResource(CoreR.string.subtitle)
             else -> stringResource(CoreR.string.subtitle)
         }
 
@@ -103,10 +102,12 @@ fun TrackSelectorRow(
         val isAudio = sheetType == TrackSheetType.AUDIO
         val title =
             stringResource(
-                if (isAudio) CoreR.string.select_audio_track else CoreR.string.select_subtitle_track,
+                if (isAudio) CoreR.string.select_audio_track
+                else CoreR.string.select_subtitle_track,
             )
         val streams = if (isAudio) audioStreams else subtitleStreams
-        val currentSelection = if (isAudio) selectedAudioStreamIndex else selectedSubtitleStreamIndex
+        val currentSelection =
+            if (isAudio) selectedAudioStreamIndex else selectedSubtitleStreamIndex
 
         ModalBottomSheet(onDismissRequest = { activeSheet = null }, sheetState = sheetState) {
             Column(modifier = Modifier.fillMaxWidth()) {
