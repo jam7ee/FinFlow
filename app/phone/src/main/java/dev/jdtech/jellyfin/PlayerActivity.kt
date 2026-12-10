@@ -468,6 +468,11 @@ class PlayerActivity : BasePlayerActivity() {
         finish()
     }
 
+    override fun onPause() {
+        exitSubtitleOffsetMode()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(subtitleOffsetTimeout)
         super.onDestroy()
@@ -540,12 +545,17 @@ class PlayerActivity : BasePlayerActivity() {
                                             PlayerViewModel.MIN_SUBTITLE_OFFSET_MS,
                                             PlayerViewModel.MAX_SUBTITLE_OFFSET_MS,
                                         )
-                                if (lastSteppedOffsetMs != 0L && stepped == 0L) {
+                                val crossedZero =
+                                    (lastSteppedOffsetMs < 0L && stepped >= 0L) ||
+                                        (lastSteppedOffsetMs > 0L && stepped <= 0L)
+                                if (crossedZero) {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     isSnappedToZero = true
                                     zeroSnapAnchorX = event.x
+                                    0L
+                                } else {
+                                    stepped
                                 }
-                                stepped
                             }
 
                         if (candidateOffsetMs != lastSteppedOffsetMs) {
@@ -562,6 +572,8 @@ class PlayerActivity : BasePlayerActivity() {
                         scheduleSubtitleOffsetTimeout()
                     } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                         exitSubtitleOffsetMode()
+                    } else {
+                        scheduleSubtitleOffsetTimeout()
                     }
                     true
                 }

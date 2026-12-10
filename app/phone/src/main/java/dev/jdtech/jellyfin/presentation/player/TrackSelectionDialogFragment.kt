@@ -100,10 +100,9 @@ class TrackSelectionDialogFragment(
             }
         root.addView(titleView)
 
-        val offsetRow =
+        val offsetContainer =
             LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+                orientation = LinearLayout.VERTICAL
                 setPadding(0, dp(10), 0, 0)
             }
 
@@ -111,10 +110,15 @@ class TrackSelectionDialogFragment(
             TextView(context).apply {
                 text = getString(R.string.subtitle_offset)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                layoutParams =
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-        offsetRow.addView(labelView)
+        offsetContainer.addView(labelView)
+
+        val offsetRow =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, 0)
+            }
 
         val offsetValueView =
             TextView(context).apply {
@@ -154,7 +158,8 @@ class TrackSelectionDialogFragment(
         offsetRow.addView(makeStepButton("+0.1s", 100L))
         offsetRow.addView(makeStepButton("+0.5s", 500L))
 
-        root.addView(offsetRow)
+        offsetContainer.addView(offsetRow)
+        root.addView(offsetContainer)
         return root
     }
 

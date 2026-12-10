@@ -134,7 +134,8 @@ constructor(
     private var connectionObserverJob: Job? = null
 
     private val subtitleOffsetUs = AtomicLong(0L)
-    private var committedSubtitleOffsetMs: Long = 0L
+    private var subtitleOffsetRenderer: SubtitleOffsetTextRenderer? = null
+    private var lastRestoredOffsetItemId: UUID? = null
     private var appliedInitialAudioForItemId: UUID? = null
     private var appliedInitialSubForItemId: UUID? = null
     private var currentSelectedSubtitleStreamIndex: Int? = null
@@ -185,13 +186,13 @@ constructor(
                                     extensionRendererMode: Int,
                                     out: ArrayList<Renderer>,
                                 ) {
-                                    out.add(
-                                        SubtitleOffsetTextRenderer(
-                                            TextRenderer(output, outputLooper),
-                                        ) {
+                                    val offsetRenderer =
+                                        SubtitleOffsetTextRenderer(output, outputLooper) {
                                             subtitleOffsetUs.get()
-                                        },
-                                    )
+                                        }
+                                    subtitleOffsetRenderer = offsetRenderer
+                                    out.add(offsetRenderer)
+                                    out.add(TextRenderer(output, outputLooper))
                                 }
                             }
                             .setExtensionRendererMode(
@@ -246,10 +247,13 @@ constructor(
     }
 
     private fun currentPlayerItem(): PlayerItem? {
-        val byIndex = items.getOrNull(player.currentMediaItemIndex)
-        if (byIndex != null) return byIndex
         val currentId = player.currentMediaItem?.mediaId
-        return items.firstOrNull { it.itemId.toString() == currentId }
+        if (!currentId.isNullOrEmpty()) {
+            items.firstOrNull { it.itemId.toString() == currentId }?.let {
+                return it
+            }
+        }
+        return items.getOrNull(player.currentMediaItemIndex)
     }
 
     fun initializePlayer(
@@ -262,6 +266,7 @@ constructor(
         player.addListener(this)
         userOverrodeBitrate = false
         hasInitializedStream = false
+        lastRestoredOffsetItemId = null
         appliedInitialAudioForItemId = null
         appliedInitialSubForItemId = null
         droppedSubtitleNotifiedForItemId = null
@@ -325,6 +330,9 @@ constructor(
                 } else {
                     playbackPosition
                 }
+
+            val savedOffsetMs = appPreferences.getSubtitleOffsetMs(startItem.subtitleOffsetKey)
+            applySubtitleOffsetInternal(offsetMs = savedOffsetMs, persist = false)
 
             player.setMediaItems(mediaItems, 0, startPosition)
             player.prepare()
@@ -515,10 +523,20 @@ constructor(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         Timber.d("Playing MediaItem: ${mediaItem?.mediaId}")
         savedStateHandle["mediaItemIndex"] = player.currentMediaItemIndex
+        val targetMediaId = mediaItem?.mediaId ?: player.currentMediaItem?.mediaId
+        val matchedItem = items.firstOrNull { it.itemId.toString() == targetMediaId }
+        if (matchedItem != null) {
+            val savedOffsetMs = appPreferences.getSubtitleOffsetMs(matchedItem.subtitleOffsetKey)
+            applySubtitleOffsetInternal(offsetMs = savedOffsetMs, persist = false)
+            if (savedOffsetMs != 0L && lastRestoredOffsetItemId != matchedItem.itemId) {
+                eventsChannel.trySend(PlayerEvents.SubtitleOffsetRestored(savedOffsetMs))
+            }
+            lastRestoredOffsetItemId = matchedItem.itemId
+        }
         viewModelScope.launch {
             try {
                 items
-                    .first { it.itemId.toString() == player.currentMediaItem?.mediaId }
+                    .first { it.itemId.toString() == targetMediaId }
                     .let { item ->
                         val itemTitle =
                             if (item.parentIndexNumber != null && item.indexNumber != null) {
@@ -549,20 +567,6 @@ constructor(
                         if (appliedInitialSubForItemId != item.itemId) {
                             appliedInitialSubForItemId = null
                             currentSelectedSubtitleStreamIndex = item.selectedSubtitleStreamIndex
-                        }
-
-                        val savedOffsetMs =
-                            appPreferences.getSubtitleOffsetMs(item.subtitleOffsetKey)
-                        committedSubtitleOffsetMs = savedOffsetMs
-                        applySubtitleOffsetInternal(
-                            offsetMs = savedOffsetMs,
-                            persist = false,
-                            forceExoRefresh = false,
-                        )
-                        if (savedOffsetMs != 0L) {
-                            eventsChannel.trySend(
-                                PlayerEvents.SubtitleOffsetRestored(savedOffsetMs),
-                            )
                         }
 
                         val targetSub = item.selectedSubtitleStreamIndex
@@ -989,22 +993,11 @@ constructor(
     }
 
     fun previewSubtitleOffsetMs(offsetMs: Long) {
-        applySubtitleOffsetInternal(offsetMs = offsetMs, persist = false, forceExoRefresh = false)
+        applySubtitleOffsetInternal(offsetMs = offsetMs, persist = false)
     }
 
     fun commitSubtitleOffsetMs(offsetMs: Long) {
-        val clamped = offsetMs.coerceIn(MIN_SUBTITLE_OFFSET_MS, MAX_SUBTITLE_OFFSET_MS)
-        val needsRefresh =
-            player !is MPVPlayer &&
-                (clamped > committedSubtitleOffsetMs ||
-                    !player.isPlaying ||
-                    clamped != committedSubtitleOffsetMs)
-        applySubtitleOffsetInternal(
-            offsetMs = clamped,
-            persist = true,
-            forceExoRefresh = needsRefresh,
-        )
-        committedSubtitleOffsetMs = clamped
+        applySubtitleOffsetInternal(offsetMs = offsetMs, persist = true)
     }
 
     fun adjustSubtitleOffsetMs(deltaMs: Long) {
@@ -1015,26 +1008,25 @@ constructor(
         commitSubtitleOffsetMs(0L)
     }
 
-    private fun applySubtitleOffsetInternal(
-        offsetMs: Long,
-        persist: Boolean,
-        forceExoRefresh: Boolean,
-    ) {
+    private fun applySubtitleOffsetInternal(offsetMs: Long, persist: Boolean) {
         val clamped = offsetMs.coerceIn(MIN_SUBTITLE_OFFSET_MS, MAX_SUBTITLE_OFFSET_MS)
         subtitleOffsetUs.set(clamped * 1000L)
         if (player is MPVPlayer) {
             player.setSubtitleDelayMs(clamped)
+        } else if (player is ExoPlayer) {
+            subtitleOffsetRenderer?.let { renderer ->
+                runCatching {
+                    player
+                        .createMessage(renderer)
+                        .setType(SubtitleOffsetTextRenderer.MSG_REFRESH_SUBTITLE_OFFSET)
+                        .send()
+                }
+            }
         }
         _uiState.update { it.copy(subtitleOffsetMs = clamped) }
         if (persist) {
             currentPlayerItem()?.let { item ->
                 appPreferences.setSubtitleOffsetMs(item.subtitleOffsetKey, clamped)
-            }
-        }
-        if (forceExoRefresh && player !is MPVPlayer) {
-            val pos = player.currentPosition
-            if (pos != C.TIME_UNSET && pos >= 0L && player.playbackState == Player.STATE_READY) {
-                player.seekTo(pos)
             }
         }
     }
