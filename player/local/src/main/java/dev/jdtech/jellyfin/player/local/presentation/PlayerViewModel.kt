@@ -249,9 +249,11 @@ constructor(
     private fun currentPlayerItem(): PlayerItem? {
         val currentId = player.currentMediaItem?.mediaId
         if (!currentId.isNullOrEmpty()) {
-            items.firstOrNull { it.itemId.toString() == currentId }?.let {
-                return it
-            }
+            items
+                .firstOrNull { it.itemId.toString() == currentId }
+                ?.let {
+                    return it
+                }
         }
         return items.getOrNull(player.currentMediaItemIndex)
     }
@@ -1011,12 +1013,13 @@ constructor(
     private fun applySubtitleOffsetInternal(offsetMs: Long, persist: Boolean) {
         val clamped = offsetMs.coerceIn(MIN_SUBTITLE_OFFSET_MS, MAX_SUBTITLE_OFFSET_MS)
         subtitleOffsetUs.set(clamped * 1000L)
-        if (player is MPVPlayer) {
-            player.setSubtitleDelayMs(clamped)
-        } else if (player is ExoPlayer) {
+        val currentPlayer = player
+        if (currentPlayer is MPVPlayer) {
+            currentPlayer.setSubtitleDelayMs(clamped)
+        } else if (currentPlayer is ExoPlayer) {
             subtitleOffsetRenderer?.let { renderer ->
                 runCatching {
-                    player
+                    currentPlayer
                         .createMessage(renderer)
                         .setType(SubtitleOffsetTextRenderer.MSG_REFRESH_SUBTITLE_OFFSET)
                         .send()
