@@ -121,4 +121,10 @@
     <string name="quick_toggle_address_unavailable">请先在服务器地址中配置内网与外网地址</string>
     <string name="select_audio_track">选择音轨</string>
     <string name="select_subtitle_track">选择字幕轨</string>
+    <string name="play_from_beginning">从头播放</string>
+    <string name="resume">继续播放</string>
+    <string name="privacy_policy">隐私政策</string>
+    <string name="open_source_license">开源协议 (GPLv3)</string>
+    <string name="subtitle_offset_tv_hint">按左右键微调，按返回键关闭</string>
+    <string name="tv_no_browser_installed">当前电视未安装可用浏览器</string>
 </resources>

@@ -42,6 +42,7 @@ fun SettingsScreen(
     navigateToSubSettings: (indexes: List<Int>) -> Unit,
     navigateToServers: () -> Unit,
     navigateToUsers: () -> Unit,
+    navigateToAbout: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -56,7 +57,7 @@ fun SettingsScreen(
             is SettingsEvent.NavigateToSettingsFileEdit -> {}
             is SettingsEvent.NavigateToUsers -> navigateToUsers()
             is SettingsEvent.NavigateToServers -> navigateToServers()
-            is SettingsEvent.NavigateToAbout -> Unit
+            is SettingsEvent.NavigateToAbout -> navigateToAbout()
             is SettingsEvent.UpdateTheme -> Unit
             is SettingsEvent.LaunchIntent -> {
                 try {

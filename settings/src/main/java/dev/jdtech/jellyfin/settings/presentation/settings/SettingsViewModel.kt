@@ -397,7 +397,8 @@ class SettingsViewModel @Inject constructor(private val appPreferences: AppPrefe
                                                 PreferenceSelect(
                                                     nameStringResource =
                                                         R.string.pref_player_max_bitrate_local,
-                                                    supportedDeviceTypes = listOf(DeviceType.PHONE),
+                                                    supportedDeviceTypes =
+                                                        listOf(DeviceType.PHONE, DeviceType.TV),
                                                     backendPreference =
                                                         appPreferences.playerMaxBitrateLocal,
                                                     options = R.array.max_bitrate,
@@ -406,7 +407,8 @@ class SettingsViewModel @Inject constructor(private val appPreferences: AppPrefe
                                                 PreferenceSelect(
                                                     nameStringResource =
                                                         R.string.pref_player_max_bitrate_wifi,
-                                                    supportedDeviceTypes = listOf(DeviceType.PHONE),
+                                                    supportedDeviceTypes =
+                                                        listOf(DeviceType.PHONE, DeviceType.TV),
                                                     backendPreference =
                                                         appPreferences.playerMaxBitrateWifi,
                                                     options = R.array.max_bitrate,

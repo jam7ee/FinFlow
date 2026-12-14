@@ -19,6 +19,7 @@ import dev.jdtech.jellyfin.navigation.resumedAction
 import dev.jdtech.jellyfin.presentation.film.LibraryScreen
 import dev.jdtech.jellyfin.presentation.film.SeasonScreen
 import dev.jdtech.jellyfin.presentation.film.ShowScreen
+import dev.jdtech.jellyfin.presentation.settings.AboutScreen
 import dev.jdtech.jellyfin.presentation.settings.SettingsScreen
 import dev.jdtech.jellyfin.presentation.settings.SettingsSubScreen
 import dev.jdtech.jellyfin.presentation.setup.addserver.AddServerScreen
@@ -231,11 +232,12 @@ private fun EntryProviderScope<NavKey>.tvEntries(
         MovieScreen(
             movieId = UUID.fromString(key.itemId),
             navigateToPlayer =
-                resumedAction { itemId ->
+                resumedAction { itemId, startFromBeginning ->
                     navigate(
                         PlayerRoute(
                             itemId = itemId.toString(),
                             itemKind = BaseItemKind.MOVIE.serialName,
+                            startFromBeginning = startFromBeginning,
                         ),
                     )
                 },
@@ -252,11 +254,12 @@ private fun EntryProviderScope<NavKey>.tvEntries(
                     }
                 },
             navigateToPlayer =
-                resumedAction { itemId ->
+                resumedAction { itemId, startFromBeginning ->
                     navigate(
                         PlayerRoute(
                             itemId = itemId.toString(),
                             itemKind = BaseItemKind.SERIES.serialName,
+                            startFromBeginning = startFromBeginning,
                         ),
                     )
                 },
@@ -280,7 +283,8 @@ private fun EntryProviderScope<NavKey>.tvEntries(
         PlayerScreen(
             itemId = UUID.fromString(key.itemId),
             itemKind = key.itemKind,
-            startFromBeginning = false,
+            startFromBeginning = key.startFromBeginning,
+            navigateBack = dropUnlessResumed { goBack() },
         )
     }
     entry<SettingsRoute> {
@@ -289,6 +293,7 @@ private fun EntryProviderScope<NavKey>.tvEntries(
             navigateToServers = dropUnlessResumed { navigate(ServersRoute) },
             navigateToSubSettings =
                 resumedAction { indexes -> navigate(SettingsSubRoute(indexes = indexes)) },
+            navigateToAbout = dropUnlessResumed { navigate(AboutRoute) },
         )
     }
     entry<SettingsSubRoute> { key ->
@@ -298,6 +303,8 @@ private fun EntryProviderScope<NavKey>.tvEntries(
             navigateToServers = dropUnlessResumed { navigate(ServersRoute) },
             navigateToSubSettings =
                 resumedAction { indexes -> navigate(SettingsSubRoute(indexes = indexes)) },
+            navigateToAbout = dropUnlessResumed { navigate(AboutRoute) },
         )
     }
+    entry<AboutRoute> { AboutScreen() }
 }

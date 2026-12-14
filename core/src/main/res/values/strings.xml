@@ -122,4 +122,10 @@
     <string name="quick_toggle_address_unavailable">Add LAN &amp; external addresses in server settings first</string>
     <string name="select_audio_track">Select audio track</string>
     <string name="select_subtitle_track">Select subtitle track</string>
+    <string name="play_from_beginning">Start from beginning</string>
+    <string name="resume">Resume</string>
+    <string name="privacy_policy">Privacy Policy</string>
+    <string name="open_source_license">Open Source License (GPLv3)</string>
+    <string name="subtitle_offset_tv_hint">Use Left / Right to adjust, Back to close</string>
+    <string name="tv_no_browser_installed">No browser available on this TV</string>
 </resources>

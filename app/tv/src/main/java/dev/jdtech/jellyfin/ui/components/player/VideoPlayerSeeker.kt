@@ -33,15 +33,28 @@ fun VideoPlayerSeeker(
     onSeek: (Float) -> Unit,
     contentProgress: Duration,
     contentDuration: Duration,
+    hasPrevious: Boolean = false,
+    hasNext: Boolean = false,
+    onPrevious: () -> Unit = {},
+    onNext: () -> Unit = {},
 ) {
-    val contentProgressString = contentProgress.toComponents { h, m, s, _ ->
+    val safeProgressDuration = contentProgress.coerceAtLeast(Duration.ZERO)
+    val safeTotalDuration = contentDuration.coerceAtLeast(Duration.ZERO)
+    val safeProgress =
+        if (safeTotalDuration > Duration.ZERO) {
+            (safeProgressDuration / safeTotalDuration).toFloat().coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+    val contentProgressString = safeProgressDuration.toComponents { h, m, s, _ ->
         if (h > 0) {
             "$h:${m.padStartWith0()}:${s.padStartWith0()}"
         } else {
             "${m.padStartWith0()}:${s.padStartWith0()}"
         }
     }
-    val contentDurationString = contentDuration.toComponents { h, m, s, _ ->
+    val contentDurationString = safeTotalDuration.toComponents { h, m, s, _ ->
         if (h > 0) {
             "$h:${m.padStartWith0()}:${s.padStartWith0()}"
         } else {
@@ -50,6 +63,20 @@ fun VideoPlayerSeeker(
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
+        if (hasPrevious) {
+            IconButton(
+                onClick = {
+                    if (isPlaying) state.showControls()
+                    onPrevious()
+                },
+            ) {
+                Icon(
+                    painter = painterResource(id = CoreR.drawable.ic_skip_back),
+                    contentDescription = null,
+                )
+            }
+            Spacer(modifier = Modifier.width(MaterialTheme.spacings.small))
+        }
         IconButton(
             onClick = { onPlayPauseToggle(!isPlaying) },
             modifier = Modifier.focusRequester(focusRequester),
@@ -62,6 +89,20 @@ fun VideoPlayerSeeker(
             } else {
                 Icon(
                     painter = painterResource(id = CoreR.drawable.ic_pause),
+                    contentDescription = null,
+                )
+            }
+        }
+        if (hasNext) {
+            Spacer(modifier = Modifier.width(MaterialTheme.spacings.small))
+            IconButton(
+                onClick = {
+                    if (isPlaying) state.showControls()
+                    onNext()
+                },
+            ) {
+                Icon(
+                    painter = painterResource(id = CoreR.drawable.ic_skip_forward),
                     contentDescription = null,
                 )
             }
@@ -85,7 +126,7 @@ fun VideoPlayerSeeker(
             }
             Spacer(modifier = Modifier.height(MaterialTheme.spacings.small))
             VideoPlayerSeekBar(
-                progress = (contentProgress / contentDuration).toFloat(),
+                progress = safeProgress,
                 onSeek = onSeek,
                 state = state,
             )

@@ -75,7 +75,7 @@ import java.util.UUID
 fun ShowScreen(
     showId: UUID,
     navigateToItem: (item: FindroidItem) -> Unit,
-    navigateToPlayer: (itemId: UUID) -> Unit,
+    navigateToPlayer: (itemId: UUID, startFromBeginning: Boolean) -> Unit,
     viewModel: ShowViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -90,13 +90,18 @@ fun ShowScreen(
         onAction = { action ->
             when (action) {
                 is ShowAction.Play -> {
-                    navigateToPlayer(showId)
+                    navigateToPlayer(showId, action.startFromBeginning)
                 }
                 is ShowAction.PlayTrailer -> {
                     try {
                         uriHandler.openUri(action.trailer)
-                    } catch (e: IllegalArgumentException) {
-                        Toast.makeText(context, e.localizedMessage, Toast.LENGTH_SHORT).show()
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                                context,
+                                context.getString(CoreR.string.tv_no_browser_installed),
+                                Toast.LENGTH_SHORT,
+                            )
+                            .show()
                     }
                 }
                 is ShowAction.NavigateToItem -> navigateToItem(action.item)

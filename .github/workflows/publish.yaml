@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   publish:
-    name: Build & Release Phone APK
+    name: Build & Release Phone & TV APKs
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository
@@ -39,13 +39,13 @@ jobs:
           fi
           printf '%s' "$KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/finflow-release.jks"
 
-      - name: Build signed release phone APKs
+      - name: Build signed release phone and TV APKs
         env:
           FINFLOW_KEYSTORE_PATH: ${{ runner.temp }}/finflow-release.jks
           FINFLOW_KEYSTORE_PASSWORD: ${{ secrets.FINFLOW_KEYSTORE_PASSWORD }}
           FINFLOW_KEY_ALIAS: ${{ secrets.FINFLOW_KEY_ALIAS }}
           FINFLOW_KEY_PASSWORD: ${{ secrets.FINFLOW_KEY_PASSWORD }}
-        run: ./gradlew :app:phone:assembleRelease
+        run: ./gradlew :app:phone:assembleRelease :app:tv:assembleRelease
 
       - name: Clean up release keystore
         if: always()
@@ -54,8 +54,10 @@ jobs:
       - name: Prepare & verify release artifacts
         run: |
           mkdir -p release-apks
-          cp ./app/phone/build/outputs/apk/libre/release/finflow-*-libre-arm64-v8a.apk release-apks/
-          cp ./app/phone/build/outputs/apk/libre/release/finflow-*-libre-armeabi-v7a.apk release-apks/
+          cp ./app/phone/build/outputs/apk/libre/release/finflow-v*-libre-arm64-v8a.apk release-apks/
+          cp ./app/phone/build/outputs/apk/libre/release/finflow-v*-libre-armeabi-v7a.apk release-apks/
+          cp ./app/tv/build/outputs/apk/libre/release/finflow-tv-v*-libre-arm64-v8a.apk release-apks/
+          cp ./app/tv/build/outputs/apk/libre/release/finflow-tv-v*-libre-armeabi-v7a.apk release-apks/
           for apk in release-apks/*.apk; do
             jarsigner -verify -strict "$apk"
           done

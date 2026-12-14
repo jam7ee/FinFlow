@@ -48,6 +48,7 @@ fun VideoPlayerSeekBar(
                     MaterialTheme.colorScheme.onSurface
                 },
         )
+    val clampedProgress = progress.coerceIn(0f, 1f)
     val animatedHeight by animateDpAsState(targetValue = 8.dp.times(if (isFocused) 2f else 1f))
     var seekProgress by remember { mutableFloatStateOf(0f) }
     val focusManager = LocalFocusManager.current
@@ -69,20 +70,20 @@ fun VideoPlayerSeekBar(
                             onSeek(seekProgress)
                             focusManager.moveFocus(FocusDirection.Exit)
                         } else {
-                            seekProgress = progress
+                            seekProgress = clampedProgress
                         }
                         isSelected = !isSelected
                     },
                     onLeft = {
                         if (isSelected) {
-                            seekProgress = (seekProgress - 0.05f).coerceAtLeast(0f)
+                            seekProgress = (seekProgress - 0.02f).coerceAtLeast(0f)
                         } else {
                             focusManager.moveFocus(FocusDirection.Left)
                         }
                     },
                     onRight = {
                         if (isSelected) {
-                            seekProgress = (seekProgress + 0.05f).coerceAtMost(1f)
+                            seekProgress = (seekProgress + 0.02f).coerceAtMost(1f)
                         } else {
                             focusManager.moveFocus(FocusDirection.Right)
                         }
@@ -103,7 +104,7 @@ fun VideoPlayerSeekBar(
             start = Offset(x = 0f, y = yOffset),
             end =
                 Offset(
-                    x = size.width.times(if (isSelected) seekProgress else progress),
+                    x = size.width.times(if (isSelected) seekProgress else clampedProgress),
                     y = yOffset,
                 ),
             strokeWidth = size.height.div(2),
@@ -114,7 +115,7 @@ fun VideoPlayerSeekBar(
             radius = size.height.div(2),
             center =
                 Offset(
-                    x = size.width.times(if (isSelected) seekProgress else progress),
+                    x = size.width.times(if (isSelected) seekProgress else clampedProgress),
                     y = yOffset,
                 ),
         )

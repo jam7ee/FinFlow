@@ -31,8 +31,15 @@ data class LibraryRoute(
 
 @Serializable data class SeasonRoute(val seasonId: String) : NavKey
 
-@Serializable data class PlayerRoute(val itemId: String, val itemKind: String) : NavKey
+@Serializable
+data class PlayerRoute(
+    val itemId: String,
+    val itemKind: String,
+    val startFromBeginning: Boolean = false,
+) : NavKey
 
 @Serializable data object SettingsRoute : NavKey
 
 @Serializable data class SettingsSubRoute(val indexes: List<Int>) : NavKey
+
+@Serializable data object AboutRoute : NavKey

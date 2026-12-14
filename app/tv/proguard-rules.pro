@@ -29,4 +29,5 @@
 -dontwarn org.openjsse.javax.net.ssl.SSLSocket
 -dontwarn org.openjsse.net.ssl.OpenJSSE
 
--keep class dev.jdtech.**
+# Keep class names of all classes for easy debugging (and fix navigation route checking)
+-keepnames class dev.jdtech.jellyfin.** { *; }

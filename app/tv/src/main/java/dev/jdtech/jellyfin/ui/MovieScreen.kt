@@ -1,5 +1,6 @@
 package dev.jdtech.jellyfin.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +44,7 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import dev.jdtech.jellyfin.core.R as CoreR
@@ -52,15 +56,25 @@ import dev.jdtech.jellyfin.film.presentation.movie.MovieState
 import dev.jdtech.jellyfin.film.presentation.movie.MovieViewModel
 import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
 import dev.jdtech.jellyfin.presentation.theme.spacings
+import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.ui.dialogs.TvSelectionDialog
+import dev.jdtech.jellyfin.ui.dialogs.TvSelectionOption
 import dev.jdtech.jellyfin.utils.format
 import java.util.UUID
+
+private enum class MovieTrackDialogType {
+    AUDIO,
+    SUBTITLE,
+}
 
 @Composable
 fun MovieScreen(
     movieId: UUID,
-    navigateToPlayer: (itemId: UUID) -> Unit,
+    navigateToPlayer: (itemId: UUID, startFromBeginning: Boolean) -> Unit,
     viewModel: MovieViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadMovie(movieId = movieId) }
@@ -70,7 +84,19 @@ fun MovieScreen(
         onAction = { action ->
             when (action) {
                 is MovieAction.Play -> {
-                    navigateToPlayer(movieId)
+                    navigateToPlayer(movieId, action.startFromBeginning)
+                }
+                is MovieAction.PlayTrailer -> {
+                    try {
+                        uriHandler.openUri(action.trailer)
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                                context,
+                                context.getString(CoreR.string.tv_no_browser_installed),
+                                Toast.LENGTH_SHORT,
+                            )
+                            .show()
+                    }
                 }
                 else -> Unit
             }
@@ -84,10 +110,13 @@ private fun MovieScreenLayout(state: MovieState, onAction: (MovieAction) -> Unit
     val focusRequester = remember { FocusRequester() }
     val configuration = LocalConfiguration.current
     val locale = configuration.locales.get(0)
+    var activeTrackDialog by remember { mutableStateOf<MovieTrackDialogType?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         state.movie?.let { movie ->
             var size by remember { mutableStateOf(Size.Zero) }
+            val hasResumePosition = movie.playbackPositionTicks > 0L
+
             Box(
                 modifier =
                     Modifier.fillMaxSize().onGloballyPositioned { coordinates ->
@@ -120,7 +149,7 @@ private fun MovieScreenLayout(state: MovieState, onAction: (MovieAction) -> Unit
                             end = MaterialTheme.spacings.default * 2,
                         ),
                 ) {
-                    Spacer(modifier = Modifier.height(112.dp))
+                    Spacer(modifier = Modifier.height(88.dp))
                     Text(text = movie.name, style = MaterialTheme.typography.displayMedium)
                     if (movie.originalTitle != movie.name) {
                         movie.originalTitle?.let { originalTitle ->
@@ -185,7 +214,28 @@ private fun MovieScreenLayout(state: MovieState, onAction: (MovieAction) -> Unit
                                 contentDescription = null,
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = stringResource(id = CoreR.string.play))
+                            Text(
+                                text =
+                                    stringResource(
+                                        id =
+                                            if (hasResumePosition) CoreR.string.resume
+                                            else CoreR.string.play,
+                                    ),
+                            )
+                        }
+                        if (hasResumePosition) {
+                            OutlinedButton(
+                                onClick = {
+                                    onAction(MovieAction.Play(startFromBeginning = true))
+                                },
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = CoreR.drawable.ic_rotate_ccw),
+                                    contentDescription = null,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = stringResource(id = CoreR.string.play_from_beginning))
+                            }
                         }
                         movie.trailer?.let { trailerUri ->
                             Button(onClick = { onAction(MovieAction.PlayTrailer(trailerUri)) }) {
@@ -249,6 +299,67 @@ private fun MovieScreenLayout(state: MovieState, onAction: (MovieAction) -> Unit
                             )
                         }
                     }
+                    if (state.audioStreams.isNotEmpty() || state.subtitleStreams.isNotEmpty()) {
+                        val selectedAudioLabel =
+                            state.audioStreams
+                                .firstOrNull { it.streamIndex == state.selectedAudioStreamIndex }
+                                ?.label
+                                ?: state.audioStreams.firstOrNull()?.label
+                                ?: stringResource(CoreR.string.none)
+
+                        val selectedSubtitleLabel =
+                            when {
+                                state.subtitleStreams.isEmpty() -> stringResource(CoreR.string.none)
+                                state.selectedSubtitleStreamIndex == AppPreferences.SUBTITLE_OFF ->
+                                    stringResource(CoreR.string.none)
+                                state.selectedSubtitleStreamIndex != null ->
+                                    state.subtitleStreams
+                                        .firstOrNull {
+                                            it.streamIndex == state.selectedSubtitleStreamIndex
+                                        }
+                                        ?.label ?: stringResource(CoreR.string.subtitle)
+                                else -> stringResource(CoreR.string.subtitle)
+                            }
+
+                        Spacer(modifier = Modifier.height(MaterialTheme.spacings.medium))
+                        Row(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(MaterialTheme.spacings.medium),
+                        ) {
+                            if (state.audioStreams.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { activeTrackDialog = MovieTrackDialogType.AUDIO },
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreR.drawable.ic_speaker),
+                                        contentDescription = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = selectedAudioLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (state.subtitleStreams.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { activeTrackDialog = MovieTrackDialogType.SUBTITLE },
+                                ) {
+                                    Icon(
+                                        painter = painterResource(CoreR.drawable.ic_closed_caption),
+                                        contentDescription = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = selectedSubtitleLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(MaterialTheme.spacings.default))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.large),
@@ -289,14 +400,67 @@ private fun MovieScreenLayout(state: MovieState, onAction: (MovieAction) -> Unit
                             )
                         }
                     }
-                    //                    Spacer(modifier =
-                    // Modifier.height(MaterialTheme.spacings.large))
-                    //                    Text(
-                    //                        text = stringResource(id =
-                    // CoreR.string.cast_amp_crew),
-                    //                        style = MaterialTheme.typography.headlineMedium,
-                    //                    )
                 }
+            }
+
+            when (activeTrackDialog) {
+                MovieTrackDialogType.AUDIO -> {
+                    val options =
+                        state.audioStreams.map { stream ->
+                            TvSelectionOption(
+                                label = stream.label,
+                                selected = stream.streamIndex == state.selectedAudioStreamIndex,
+                            )
+                        }
+                    TvSelectionDialog(
+                        title = stringResource(CoreR.string.select_audio_track),
+                        options = options,
+                        onSelect = { index ->
+                            state.audioStreams.getOrNull(index)?.let { stream ->
+                                onAction(MovieAction.SelectAudioTrack(stream.streamIndex))
+                            }
+                            activeTrackDialog = null
+                        },
+                        onDismiss = { activeTrackDialog = null },
+                    )
+                }
+                MovieTrackDialogType.SUBTITLE -> {
+                    val noneLabel = stringResource(CoreR.string.none)
+                    val options =
+                        listOf(
+                            TvSelectionOption(
+                                label = noneLabel,
+                                selected =
+                                    state.selectedSubtitleStreamIndex ==
+                                        AppPreferences.SUBTITLE_OFF,
+                            ),
+                        ) +
+                            state.subtitleStreams.map { stream ->
+                                TvSelectionOption(
+                                    label = stream.label,
+                                    selected =
+                                        stream.streamIndex == state.selectedSubtitleStreamIndex,
+                                )
+                            }
+                    TvSelectionDialog(
+                        title = stringResource(CoreR.string.select_subtitle_track),
+                        options = options,
+                        onSelect = { index ->
+                            if (index == 0) {
+                                onAction(
+                                    MovieAction.SelectSubtitleTrack(AppPreferences.SUBTITLE_OFF),
+                                )
+                            } else {
+                                state.subtitleStreams.getOrNull(index - 1)?.let { stream ->
+                                    onAction(MovieAction.SelectSubtitleTrack(stream.streamIndex))
+                                }
+                            }
+                            activeTrackDialog = null
+                        },
+                        onDismiss = { activeTrackDialog = null },
+                    )
+                }
+                null -> Unit
             }
 
             LaunchedEffect(true) { focusRequester.requestFocus() }

@@ -122,4 +122,10 @@
     <string name="quick_toggle_address_unavailable">請先在伺服器位址中設定內網與外網位址</string>
     <string name="select_audio_track">選擇音軌</string>
     <string name="select_subtitle_track">選擇字幕軌道</string>
+    <string name="play_from_beginning">從頭播放</string>
+    <string name="resume">繼續播放</string>
+    <string name="privacy_policy">隱私政策</string>
+    <string name="open_source_license">開源授權 (GPLv3)</string>
+    <string name="subtitle_offset_tv_hint">按左右鍵微調，按返回鍵關閉</string>
+    <string name="tv_no_browser_installed">目前電視未安裝可用瀏覽器</string>
 </resources>
