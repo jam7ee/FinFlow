@@ -864,8 +864,7 @@ constructor(
         val extIndex = item.externalSubtitles.indexOfFirst { it.streamIndex == streamIndex }
         if (extIndex >= 0) {
             val extSub = item.externalSubtitles[extIndex]
-            val expectedLabel =
-                extSub.title.ifBlank { application.getString(R.string.external) }
+            val expectedLabel = extSub.title.ifBlank { application.getString(R.string.external) }
             textGroups
                 .firstOrNull { group ->
                     val fmt = group.mediaTrackGroup.getFormat(0)
@@ -900,10 +899,9 @@ constructor(
         if (!item.isTranscoding) {
             val embeddedOrdinal = item.embeddedSubtitleStreamIndices.indexOf(streamIndex)
             if (embeddedOrdinal >= 0) {
-                val embeddedGroups =
-                    textGroups.filter {
-                        extractExternalSubtitleStreamIndex(it) == null && !isCeaSubtitleGroup(it)
-                    }
+                val embeddedGroups = textGroups.filter {
+                    extractExternalSubtitleStreamIndex(it) == null && !isCeaSubtitleGroup(it)
+                }
                 return embeddedGroups.getOrNull(embeddedOrdinal)
             }
         }
@@ -1049,9 +1047,12 @@ constructor(
         targetSignature: String,
     ): Int? {
         if (signatures.isEmpty()) return null
-        signatures.entries.firstOrNull { it.value == targetSignature }?.key?.let {
-            return it
-        }
+        signatures.entries
+            .firstOrNull { it.value == targetSignature }
+            ?.key
+            ?.let {
+                return it
+            }
 
         val parts = targetSignature.split('\u001F')
         if (parts.size < 5) return null
@@ -1148,10 +1149,9 @@ constructor(
             return item.externalSubtitles.getOrNull(pos)?.streamIndex
         }
 
-        val embeddedGroups =
-            supportedGroups.filter {
-                extractExternalSubtitleStreamIndex(it) == null && !isCeaSubtitleGroup(it)
-            }
+        val embeddedGroups = supportedGroups.filter {
+            extractExternalSubtitleStreamIndex(it) == null && !isCeaSubtitleGroup(it)
+        }
         val embeddedIndex = embeddedGroups.indexOf(group)
         if (embeddedIndex in item.embeddedSubtitleStreamIndices.indices) {
             return item.embeddedSubtitleStreamIndices[embeddedIndex]
