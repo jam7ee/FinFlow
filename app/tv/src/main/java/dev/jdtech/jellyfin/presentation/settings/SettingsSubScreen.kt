@@ -109,9 +109,14 @@ private fun SettingsSubScreenLayout(
 ) {
     val focusRequester = remember { FocusRequester() }
 
-    var focusedPreference by
-        remember(state.preferenceGroups.isNotEmpty()) {
-            mutableStateOf(state.preferenceGroups.firstOrNull()?.preferences?.firstOrNull())
+    var focusedPreferenceKey by remember { mutableStateOf<Int?>(null) }
+    val focusedPreference =
+        remember(state.preferenceGroups, focusedPreferenceKey) {
+            state.preferenceGroups
+                .asSequence()
+                .flatMap { it.preferences.asSequence() }
+                .firstOrNull { it.nameStringResource == focusedPreferenceKey }
+                ?: state.preferenceGroups.firstOrNull()?.preferences?.firstOrNull()
         }
 
     Column(
@@ -142,7 +147,7 @@ private fun SettingsSubScreenLayout(
                         onAction = onAction,
                         onFocusChange = { focusState, preference ->
                             if (focusState.isFocused) {
-                                focusedPreference = preference
+                                focusedPreferenceKey = preference.nameStringResource
                             }
                         },
                     )

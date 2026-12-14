@@ -159,15 +159,17 @@ private fun ShowScreenLayout(state: ShowState, onAction: (ShowAction) -> Unit) {
                     userScrollEnabled = false,
                     modifier =
                         Modifier.onPreviewKeyEvent { keyEvent ->
-                            when (keyEvent.key.nativeKeyCode) {
-                                KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                    currentIndex =
-                                        (++currentIndex).coerceIn(0, listSize.intValue - 1)
-                                }
+                            if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                when (keyEvent.key.nativeKeyCode) {
+                                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                        currentIndex =
+                                            (++currentIndex).coerceIn(0, listSize.intValue - 1)
+                                    }
 
-                                KeyEvent.KEYCODE_DPAD_UP -> {
-                                    currentIndex =
-                                        (--currentIndex).coerceIn(0, listSize.intValue - 1)
+                                    KeyEvent.KEYCODE_DPAD_UP -> {
+                                        currentIndex =
+                                            (--currentIndex).coerceIn(0, listSize.intValue - 1)
+                                    }
                                 }
                             }
                             false

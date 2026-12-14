@@ -273,7 +273,7 @@ private fun EntryProviderScope<NavKey>.tvEntries(
                     navigate(
                         PlayerRoute(
                             itemId = itemId.toString(),
-                            itemKind = BaseItemKind.SEASON.serialName,
+                            itemKind = BaseItemKind.EPISODE.serialName,
                         ),
                     )
                 },

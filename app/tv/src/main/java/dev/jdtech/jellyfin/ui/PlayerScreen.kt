@@ -161,6 +161,7 @@ fun PlayerScreen(
 
     val coroutineScope = rememberCoroutineScope()
     var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
+    var scrubOriginMs by remember { mutableStateOf<Long?>(null) }
     var accumulatedTapDeltaMs by remember { mutableLongStateOf(0L) }
     var isLongPressSeeking by remember { mutableStateOf(false) }
     var seekFeedbackIsForward by remember { mutableStateOf(true) }
@@ -204,6 +205,22 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5000L)
+            viewModel.updatePlaybackProgress()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (viewModel.segmentsSkipButton || viewModel.segmentsAutoSkip) {
+            while (true) {
+                viewModel.updateCurrentSegment()
+                delay(1000L)
+            }
+        }
+    }
+
     LaunchedEffect(activeDialog) {
         if (activeDialog != null) {
             videoPlayerState.showControls(seconds = Int.MAX_VALUE)
@@ -222,6 +239,7 @@ fun PlayerScreen(
         seekCommitJob?.cancel()
         seekHudClearJob?.cancel()
         pendingSeekTargetMs = null
+        scrubOriginMs = null
         accumulatedTapDeltaMs = 0L
         isLongPressSeeking = false
         seekFeedbackLabel = null
@@ -235,19 +253,20 @@ fun PlayerScreen(
         val target = pendingSeekTargetMs ?: return
         viewModel.player.seekTo(target)
         currentPosition = target
+        scrubOriginMs = null
         seekHudClearJob?.cancel()
-        seekHudClearJob =
-            coroutineScope.launch {
-                delay(850)
-                seekFeedbackLabel = null
-                pendingSeekTargetMs = null
-                accumulatedTapDeltaMs = 0L
-            }
+        seekHudClearJob = coroutineScope.launch {
+            delay(850)
+            seekFeedbackLabel = null
+            pendingSeekTargetMs = null
+            accumulatedTapDeltaMs = 0L
+        }
     }
 
     fun handleTapSeek(direction: Int) {
         seekCommitJob?.cancel()
         seekHudClearJob?.cancel()
+        scrubOriginMs = null
         val duration = getClampedDuration()
         val basePos = pendingSeekTargetMs ?: viewModel.player.currentPosition.coerceAtLeast(0L)
         val delta = direction * SEEK_INCREMENT_MS
@@ -262,16 +281,20 @@ fun PlayerScreen(
         seekFeedbackIsForward = accumulatedTapDeltaMs >= 0L
         val deltaSec = accumulatedTapDeltaMs / 1000L
         seekFeedbackLabel = if (deltaSec >= 0L) "+${deltaSec}s" else "${deltaSec}s"
-        seekCommitJob =
-            coroutineScope.launch {
-                delay(350)
-                commitPendingSeek()
-            }
+        seekCommitJob = coroutineScope.launch {
+            delay(350)
+            commitPendingSeek()
+        }
     }
 
     fun handleHoldScrub(direction: Int, repeatCount: Int) {
         seekCommitJob?.cancel()
         seekHudClearJob?.cancel()
+        val duration = getClampedDuration()
+        val basePos = pendingSeekTargetMs ?: viewModel.player.currentPosition.coerceAtLeast(0L)
+        if (!isLongPressSeeking) {
+            scrubOriginMs = basePos
+        }
         isLongPressSeeking = true
         accumulatedTapDeltaMs = 0L
         val stepMs =
@@ -280,8 +303,6 @@ fun PlayerScreen(
                 repeatCount <= 25 -> 15_000L
                 else -> 30_000L
             }
-        val duration = getClampedDuration()
-        val basePos = pendingSeekTargetMs ?: viewModel.player.currentPosition.coerceAtLeast(0L)
         val nextTarget =
             if (duration > 0L) {
                 (basePos + direction * stepMs).coerceIn(0L, duration)
@@ -290,7 +311,8 @@ fun PlayerScreen(
             }
         pendingSeekTargetMs = nextTarget
         seekFeedbackIsForward = direction > 0
-        seekFeedbackLabel = if (direction > 0) "⏩" else "⏪"
+        val origin = scrubOriginMs ?: basePos
+        seekFeedbackLabel = formatSignedDelta(nextTarget - origin)
     }
 
     BackHandler {
@@ -558,7 +580,7 @@ fun PlayerScreen(
             controls = {
                 VideoPlayerControls(
                     title = uiState.currentItemTitle,
-                    isPlaying = isPlaying,
+                    isPlaying = playWhenReady,
                     contentCurrentPosition = currentPosition,
                     player = viewModel.player,
                     state = videoPlayerState,
@@ -616,6 +638,7 @@ fun PlayerScreen(
                             it.type == C.TRACK_TYPE_AUDIO && it.isSupported
                         }
                     val trackNames = audioGroups.getTrackNames()
+                    val audioFallbackPrefix = stringResource(CoreR.string.audio)
                     val options =
                         listOf(
                             TvSelectionOption(
@@ -625,7 +648,10 @@ fun PlayerScreen(
                         ) +
                             audioGroups.mapIndexed { index, group ->
                                 TvSelectionOption(
-                                    label = trackNames[index],
+                                    label =
+                                        trackNames[index].ifBlank {
+                                            "$audioFallbackPrefix ${index + 1}"
+                                        },
                                     selected = group.isSelected,
                                     enabled = group.isSupported,
                                 )
@@ -648,6 +674,7 @@ fun PlayerScreen(
                         it.type == C.TRACK_TYPE_TEXT && it.isSupported
                     }
                 val trackNames = textGroups.getTrackNames()
+                val subtitleFallbackPrefix = stringResource(CoreR.string.subtitle)
                 val options =
                     listOf(
                         TvSelectionOption(
@@ -657,7 +684,10 @@ fun PlayerScreen(
                     ) +
                         textGroups.mapIndexed { index, group ->
                             TvSelectionOption(
-                                label = trackNames[index],
+                                label =
+                                    trackNames[index].ifBlank {
+                                        "$subtitleFallbackPrefix ${index + 1}"
+                                    },
                                 selected = group.isSelected,
                                 enabled = group.isSupported,
                             )
@@ -898,5 +928,17 @@ private fun formatPlaybackTimestamp(positionMs: Long): String {
         String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
         String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
+private fun formatSignedDelta(deltaMs: Long): String {
+    val sign = if (deltaMs >= 0L) "+" else "-"
+    val totalSeconds = kotlin.math.abs(deltaMs) / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return if (minutes > 0L) {
+        String.format(Locale.US, "%s%d:%02d", sign, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%s%ds", sign, seconds)
     }
 }
