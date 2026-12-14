@@ -225,9 +225,7 @@ private fun MovieScreenLayout(state: MovieState, onAction: (MovieAction) -> Unit
                         }
                         if (hasResumePosition) {
                             OutlinedButton(
-                                onClick = {
-                                    onAction(MovieAction.Play(startFromBeginning = true))
-                                },
+                                onClick = { onAction(MovieAction.Play(startFromBeginning = true)) },
                             ) {
                                 Icon(
                                     painter = painterResource(id = CoreR.drawable.ic_rotate_ccw),

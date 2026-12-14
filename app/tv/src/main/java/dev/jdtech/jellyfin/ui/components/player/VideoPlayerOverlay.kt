@@ -29,6 +29,7 @@ import dev.jdtech.jellyfin.presentation.theme.spacings
 fun VideoPlayerOverlay(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
+    playWhenReady: Boolean = isPlaying,
     state: VideoPlayerState = rememberVideoPlayerState(),
     focusRequester: FocusRequester = remember { FocusRequester() },
     controls: @Composable () -> Unit = {},
@@ -39,11 +40,13 @@ fun VideoPlayerOverlay(
         }
     }
 
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) {
-            state.showControls(seconds = Int.MAX_VALUE)
-        } else {
-            state.showControls()
+    LaunchedEffect(playWhenReady, state.controlsVisible) {
+        if (state.controlsVisible) {
+            if (!playWhenReady) {
+                state.showControls(seconds = Int.MAX_VALUE)
+            } else {
+                state.showControls()
+            }
         }
     }
 

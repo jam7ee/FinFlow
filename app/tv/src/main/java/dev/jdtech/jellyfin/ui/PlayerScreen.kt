@@ -11,13 +11,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,9 +30,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -77,7 +83,9 @@ import dev.jdtech.jellyfin.utils.ObserveAsEvents
 import java.util.Locale
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class TvPlayerDialog {
     AUDIO,
@@ -143,10 +151,22 @@ fun PlayerScreen(
 
     var currentPosition by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(viewModel.player.isPlaying) }
+    var playWhenReady by remember { mutableStateOf(viewModel.player.playWhenReady) }
+    var isBuffering by remember {
+        mutableStateOf(viewModel.player.playbackState == Player.STATE_BUFFERING)
+    }
     var activeDialog by remember { mutableStateOf<TvPlayerDialog?>(null) }
     var showSubtitleOffsetBar by remember { mutableStateOf(false) }
-    var seekFeedbackText by remember { mutableStateOf<String?>(null) }
     var hasInitialized by remember { mutableStateOf(false) }
+
+    val coroutineScope = rememberCoroutineScope()
+    var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
+    var accumulatedTapDeltaMs by remember { mutableLongStateOf(0L) }
+    var isLongPressSeeking by remember { mutableStateOf(false) }
+    var seekFeedbackIsForward by remember { mutableStateOf(true) }
+    var seekFeedbackLabel by remember { mutableStateOf<String?>(null) }
+    var seekCommitJob by remember { mutableStateOf<Job?>(null) }
+    var seekHudClearJob by remember { mutableStateOf<Job?>(null) }
 
     val rootFocusRequester = remember { FocusRequester() }
     val controlsFocusRequester = remember { FocusRequester() }
@@ -179,20 +199,15 @@ fun PlayerScreen(
             delay(300)
             currentPosition = viewModel.player.currentPosition
             isPlaying = viewModel.player.isPlaying
-        }
-    }
-
-    LaunchedEffect(seekFeedbackText) {
-        if (seekFeedbackText != null) {
-            delay(1200)
-            seekFeedbackText = null
+            playWhenReady = viewModel.player.playWhenReady
+            isBuffering = viewModel.player.playbackState == Player.STATE_BUFFERING
         }
     }
 
     LaunchedEffect(activeDialog) {
         if (activeDialog != null) {
             videoPlayerState.showControls(seconds = Int.MAX_VALUE)
-        } else if (!showSubtitleOffsetBar && videoPlayerState.controlsVisible && isPlaying) {
+        } else if (!showSubtitleOffsetBar && videoPlayerState.controlsVisible && playWhenReady) {
             videoPlayerState.showControls()
         }
     }
@@ -203,10 +218,87 @@ fun PlayerScreen(
         }
     }
 
+    fun clearPendingSeekPreview() {
+        seekCommitJob?.cancel()
+        seekHudClearJob?.cancel()
+        pendingSeekTargetMs = null
+        accumulatedTapDeltaMs = 0L
+        isLongPressSeeking = false
+        seekFeedbackLabel = null
+    }
+
+    fun getClampedDuration(): Long {
+        return viewModel.player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+    }
+
+    fun commitPendingSeek() {
+        val target = pendingSeekTargetMs ?: return
+        viewModel.player.seekTo(target)
+        currentPosition = target
+        seekHudClearJob?.cancel()
+        seekHudClearJob =
+            coroutineScope.launch {
+                delay(850)
+                seekFeedbackLabel = null
+                pendingSeekTargetMs = null
+                accumulatedTapDeltaMs = 0L
+            }
+    }
+
+    fun handleTapSeek(direction: Int) {
+        seekCommitJob?.cancel()
+        seekHudClearJob?.cancel()
+        val duration = getClampedDuration()
+        val basePos = pendingSeekTargetMs ?: viewModel.player.currentPosition.coerceAtLeast(0L)
+        val delta = direction * SEEK_INCREMENT_MS
+        val nextTarget =
+            if (duration > 0L) {
+                (basePos + delta).coerceIn(0L, duration)
+            } else {
+                (basePos + delta).coerceAtLeast(0L)
+            }
+        accumulatedTapDeltaMs += delta
+        pendingSeekTargetMs = nextTarget
+        seekFeedbackIsForward = accumulatedTapDeltaMs >= 0L
+        val deltaSec = accumulatedTapDeltaMs / 1000L
+        seekFeedbackLabel = if (deltaSec >= 0L) "+${deltaSec}s" else "${deltaSec}s"
+        seekCommitJob =
+            coroutineScope.launch {
+                delay(350)
+                commitPendingSeek()
+            }
+    }
+
+    fun handleHoldScrub(direction: Int, repeatCount: Int) {
+        seekCommitJob?.cancel()
+        seekHudClearJob?.cancel()
+        isLongPressSeeking = true
+        accumulatedTapDeltaMs = 0L
+        val stepMs =
+            when {
+                repeatCount <= 10 -> 5_000L
+                repeatCount <= 25 -> 15_000L
+                else -> 30_000L
+            }
+        val duration = getClampedDuration()
+        val basePos = pendingSeekTargetMs ?: viewModel.player.currentPosition.coerceAtLeast(0L)
+        val nextTarget =
+            if (duration > 0L) {
+                (basePos + direction * stepMs).coerceIn(0L, duration)
+            } else {
+                (basePos + direction * stepMs).coerceAtLeast(0L)
+            }
+        pendingSeekTargetMs = nextTarget
+        seekFeedbackIsForward = direction > 0
+        seekFeedbackLabel = if (direction > 0) "⏩" else "⏪"
+    }
+
     BackHandler {
         when {
             activeDialog != null -> activeDialog = null
             showSubtitleOffsetBar -> showSubtitleOffsetBar = false
+            pendingSeekTargetMs != null && !videoPlayerState.controlsVisible ->
+                clearPendingSeekPreview()
             videoPlayerState.controlsVisible -> videoPlayerState.hideControls()
             else -> navigateBack()
         }
@@ -235,23 +327,6 @@ fun PlayerScreen(
         }
     }
 
-    fun seekRelative(deltaMs: Long) {
-        val player = viewModel.player
-        val duration = player.duration
-        val current = player.currentPosition.coerceAtLeast(0L)
-        val target =
-            if (duration > 0L && duration != C.TIME_UNSET) {
-                (current + deltaMs).coerceIn(0L, duration)
-            } else {
-                (current + deltaMs).coerceAtLeast(0L)
-            }
-        player.seekTo(target)
-        currentPosition = target
-        val formattedTarget = formatPlaybackTimestamp(target)
-        seekFeedbackText =
-            if (deltaMs < 0L) "-10s · $formattedTarget" else "+10s · $formattedTarget"
-    }
-
     Box(
         modifier =
             Modifier.fillMaxSize()
@@ -260,21 +335,46 @@ fun PlayerScreen(
                     if (
                         videoPlayerState.controlsVisible ||
                             activeDialog != null ||
-                            showSubtitleOffsetBar ||
-                            keyEvent.nativeKeyEvent.action != KeyEvent.ACTION_UP
+                            showSubtitleOffsetBar
                     ) {
                         return@onKeyEvent false
                     }
-                    when (keyEvent.nativeKeyEvent.keyCode) {
+                    val native = keyEvent.nativeKeyEvent
+                    val keyCode = native.keyCode
+                    when (keyCode) {
                         KeyEvent.KEYCODE_DPAD_LEFT,
-                        KeyEvent.KEYCODE_SYSTEM_NAVIGATION_LEFT -> {
-                            seekRelative(-SEEK_INCREMENT_MS)
-                            true
-                        }
+                        KeyEvent.KEYCODE_SYSTEM_NAVIGATION_LEFT,
                         KeyEvent.KEYCODE_DPAD_RIGHT,
                         KeyEvent.KEYCODE_SYSTEM_NAVIGATION_RIGHT -> {
-                            seekRelative(SEEK_INCREMENT_MS)
-                            true
+                            val direction =
+                                if (
+                                    keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                                        keyCode == KeyEvent.KEYCODE_SYSTEM_NAVIGATION_LEFT
+                                ) {
+                                    -1
+                                } else {
+                                    1
+                                }
+                            when (native.action) {
+                                KeyEvent.ACTION_DOWN -> {
+                                    if (native.repeatCount == 0) {
+                                        isLongPressSeeking = false
+                                    } else {
+                                        handleHoldScrub(direction, native.repeatCount)
+                                    }
+                                    true
+                                }
+                                KeyEvent.ACTION_UP -> {
+                                    if (isLongPressSeeking) {
+                                        isLongPressSeeking = false
+                                        commitPendingSeek()
+                                    } else {
+                                        handleTapSeek(direction)
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
                         }
                         KeyEvent.KEYCODE_DPAD_CENTER,
                         KeyEvent.KEYCODE_ENTER,
@@ -282,16 +382,28 @@ fun PlayerScreen(
                         KeyEvent.KEYCODE_DPAD_DOWN,
                         KeyEvent.KEYCODE_DPAD_UP,
                         KeyEvent.KEYCODE_MENU -> {
-                            videoPlayerState.showControls()
-                            true
+                            when (native.action) {
+                                KeyEvent.ACTION_DOWN -> true
+                                KeyEvent.ACTION_UP -> {
+                                    videoPlayerState.showControls()
+                                    true
+                                }
+                                else -> false
+                            }
                         }
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                            if (viewModel.player.isPlaying) {
-                                viewModel.player.pause()
-                            } else {
-                                viewModel.player.play()
+                            when (native.action) {
+                                KeyEvent.ACTION_DOWN -> true
+                                KeyEvent.ACTION_UP -> {
+                                    if (viewModel.player.isPlaying) {
+                                        viewModel.player.pause()
+                                    } else {
+                                        viewModel.player.play()
+                                    }
+                                    true
+                                }
+                                else -> false
                             }
-                            true
                         }
                         else -> false
                     }
@@ -342,26 +454,97 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
+        if (
+            isBuffering &&
+                !videoPlayerState.controlsVisible &&
+                activeDialog == null &&
+                !showSubtitleOffsetBar &&
+                pendingSeekTargetMs == null
+        ) {
+            CircularProgressIndicator(
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center).zIndex(1f),
+            )
+        }
+
         AnimatedVisibility(
-            visible = seekFeedbackText != null,
+            visible = seekFeedbackLabel != null && pendingSeekTargetMs != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center).zIndex(2f),
         ) {
-            seekFeedbackText?.let { feedback ->
-                Box(
+            val label = seekFeedbackLabel
+            val targetMs = pendingSeekTargetMs
+            if (label != null && targetMs != null) {
+                val durationMs = getClampedDuration()
+                val progressFraction =
+                    if (durationMs > 0L) {
+                        (targetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                val timeDisplay =
+                    if (durationMs > 0L) {
+                        val currentText = formatPlaybackTimestamp(targetMs)
+                        val totalText = formatPlaybackTimestamp(durationMs)
+                        "$currentText / $totalText"
+                    } else {
+                        formatPlaybackTimestamp(targetMs)
+                    }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
                     modifier =
                         Modifier.background(
-                                color = Color(0xCC14161B),
-                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xD914161B),
+                                shape = RoundedCornerShape(16.dp),
                             )
-                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                            .padding(horizontal = 24.dp, vertical = 14.dp),
                 ) {
-                    Text(
-                        text = feedback,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
+                    ) {
+                        Icon(
+                            painter =
+                                painterResource(
+                                    id =
+                                        if (seekFeedbackIsForward) CoreR.drawable.ic_fast_forward
+                                        else CoreR.drawable.ic_rewind,
+                                ),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                        )
+                        Spacer(modifier = Modifier.width(MaterialTheme.spacings.small))
+                        Text(
+                            text = timeDisplay,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White.copy(alpha = 0.85f),
+                        )
+                    }
+                    if (durationMs > 0L) {
+                        Box(
+                            modifier =
+                                Modifier.width(240.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color.White.copy(alpha = 0.25f)),
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier.fillMaxWidth(progressFraction)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(Color.White),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -371,6 +554,7 @@ fun PlayerScreen(
             focusRequester = controlsFocusRequester,
             state = videoPlayerState,
             isPlaying = isPlaying,
+            playWhenReady = playWhenReady,
             controls = {
                 VideoPlayerControls(
                     title = uiState.currentItemTitle,

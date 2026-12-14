@@ -110,7 +110,8 @@ fun TvSelectionDialog(
                         Surface(
                             onClick = { onSelect(index) },
                             enabled = option.enabled,
-                            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                            shape =
+                                ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
                             colors =
                                 ClickableSurfaceDefaults.colors(
                                     containerColor = Color.Transparent,
@@ -185,7 +186,10 @@ fun TvSubtitleOffsetBar(
         modifier =
             modifier
                 .background(color = Color(0xE614161B), shape = RoundedCornerShape(16.dp))
-                .padding(horizontal = MaterialTheme.spacings.large, vertical = MaterialTheme.spacings.medium),
+                .padding(
+                    horizontal = MaterialTheme.spacings.large,
+                    vertical = MaterialTheme.spacings.medium,
+                ),
     ) {
         Text(
             text =
@@ -275,7 +279,11 @@ private fun TvSelectionDialogPreview() {
                 listOf(
                     TvSelectionOption(label = "English - flac", selected = true),
                     TvSelectionOption(label = "Japanese - flac", selected = false),
-                    TvSelectionOption(label = "English - truehd", selected = false, enabled = false),
+                    TvSelectionOption(
+                        label = "English - truehd",
+                        selected = false,
+                        enabled = false,
+                    ),
                 ),
             onSelect = {},
             onDismiss = {},
